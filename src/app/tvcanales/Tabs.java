@@ -258,13 +258,19 @@ public final class Tabs {
             if (Streaming.isStreaming(c)) {
                 continue; // tienen su propia pestaña
             }
-            boolean in = tab == DOCS ? isDoc(c) : tab == MOVIES ? isMovie(c) : tab == NEWS ? isNews(c)
+            boolean in = tab == DOCS ? isDoc(c) || Documentales.rank(c) >= 0 : tab == MOVIES ? isMovie(c) : tab == NEWS ? isNews(c)
                     : tab == FOOTBALL && isFootball(c);
             if (in) {
                 (c.country.equals("ar") ? out : rest).add(c);
             }
         }
         out = Grilla.sortArgentines(out, all);
+        if (tab == DOCS) {
+            // después de los argentinos, los 22 que pidió Shorsh (solo señales oficiales y gratis), en su orden
+            List<M3u.Channel> top = Documentales.featured(rest);
+            out.addAll(top);
+            rest.removeAll(top);
+        }
         out.addAll(rest);
         return out;
     }
