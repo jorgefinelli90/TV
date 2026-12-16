@@ -977,7 +977,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
 
     /** La lista completa cambió (carga, actualización, fuentes nuevas): rehace la pestaña sin mover el canal actual. */
     private void setAll(List<M3u.Channel> unified) {
-        allChannels = unified;
+        allChannels = Streaming.withStreaming(unified); // los canales de streaming van siempre, al final
         M3u.Channel keep = channels.isEmpty() ? null : channels.get(Math.min(current, channels.size() - 1));
         int want = prefs.getInt("tab", Tabs.ALL);
         if (want != activeTab && want >= 0 && want < Tabs.NAMES.length) {
@@ -1045,8 +1045,12 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
     /** Verifica en segundo plano (de a poco, sin apurar a nadie) los primeros canales de una lista. */
     private void scanList(List<M3u.Channel> l) {
         int n = Math.min(l.size(), 300);
+        boolean meter = metered();
         for (int i = 0; i < n; i++) {
             M3u.Channel c = l.get(i);
+            if (meter && Streaming.isLivePage(c.url)) {
+                continue; // la página de YouTube pesa: con datos móviles se mira solo al elegir el canal
+            }
             probe.scan(c.url, c.headers);
         }
     }
@@ -2524,13 +2528,18 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
             return;
         }
         int n = channels.size();
+        boolean meter = metered();
         for (int k = 1; k <= PREFETCH_AHEAD; k++) {
             M3u.Channel c = channels.get((((current + direction * k) % n) + n) % n);
-            probe.check(c.url, c.headers, false, null);
+            if (!meter || !Streaming.isLivePage(c.url)) { // con datos móviles no se baja la página de YouTube de adelanto
+                probe.check(c.url, c.headers, false, null);
+            }
         }
         for (int k = 1; k <= PREFETCH_BEHIND; k++) {
             M3u.Channel c = channels.get((((current - direction * k) % n) + n) % n);
-            probe.check(c.url, c.headers, false, null);
+            if (!meter || !Streaming.isLivePage(c.url)) {
+                probe.check(c.url, c.headers, false, null);
+            }
         }
     }
 
@@ -2734,8 +2743,15 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
             return;
         }
         if (!wasRendered && !triedOriginal && curPlayUrl != null && !curPlayUrl.equals(c.url)) {
-            // Falló la variante elegida: probar con la URL original del canal
             triedOriginal = true;
+            if (Streaming.isLivePage(c.url)) {
+                // Canal de streaming: la página no se reproduce, pero la lista HLS pudo vencer: se averigua de nuevo
+                probe.forget(c.url);
+                setLoading(true);
+                tryVariant(my, ch, playingFor == ch ? variantIdx : 0);
+                return;
+            }
+            // Falló la variante elegida: probar con la URL original del canal
             startPlayer(my, c.url);
             return;
         }
@@ -4248,7 +4264,9 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
         rendered = false;
         setLoading(true);
         showOsd("Enviando a " + cast.deviceName() + "…", true);
-        if (!cast.play(c.url, c.headers, c.name)) {
+        // Un canal de streaming se manda como la lista HLS ya averiguada, no como la página de YouTube o Twitch
+        String castUrl = Streaming.isLivePage(c.url) && probe.playUrl(c.url) != null ? probe.playUrl(c.url) : c.url;
+        if (!cast.play(castUrl, c.headers, c.name)) {
             onCastClosed("No se pudo enviar el canal a " + cast.deviceName());
             return;
         }
