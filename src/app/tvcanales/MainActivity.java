@@ -1518,10 +1518,19 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
     }
 
     private String download(String address) throws IOException {
+        return download(address, null);
+    }
+
+    /** [accept] = cabecera Accept (o null). */
+    private String download(String address, String accept) throws IOException {
         HttpURLConnection c = (HttpURLConnection) new URL(address).openConnection();
         c.setConnectTimeout(10000);
         c.setReadTimeout(20000);
-        c.setRequestProperty("User-Agent", "TVCanales/2.0");
+        c.setUseCaches(false);
+        c.setRequestProperty("User-Agent", "TVCanales/3.0");
+        if (accept != null) {
+            c.setRequestProperty("Accept", accept);
+        }
         try {
             if (c.getResponseCode() != 200) {
                 throw new IOException("HTTP " + c.getResponseCode());
@@ -1945,7 +1954,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
             List<M3u.Channel> l = extraParsed.get(src.id);
             String st = srcStatus.get(src.id);
             String detail = l != null ? l.size() + " canales" : st != null && sourceOn(src) ? st : sourceOn(src) ? "cargando…" : "apagada";
-            final android.widget.Switch sw = new android.widget.Switch(this);
+            final android.widget.Switch sw = makeSwitch();
             sw.setChecked(sourceOn(src));
             View r = row(i < icons.length ? icons[i] : "📺", src.name, detail, sw, new Runnable() {
                 @Override
@@ -2161,8 +2170,14 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
                     ApkProvider.file(MainActivity.this).delete();
                 }
                 Update.Info info = null;
+                String sha = null;
+                try { // último commit: así no se lee una copia vieja del version.json
+                    sha = Update.parseSha(download(Update.LATEST_COMMIT_URL, Update.ACCEPT_SHA));
+                } catch (Exception e) {
+                    log("Actualización: no se pudo ver el último commit (" + e.getMessage() + "), se usa la rama");
+                }
                 try {
-                    info = Update.parse(download(Update.JSON_URL));
+                    info = Update.parse(download(Update.jsonUrl(sha), null), sha);
                 } catch (Exception e) {
                     log("Actualización: no se pudo leer version.json (" + e.getMessage() + ")");
                 }
@@ -2210,6 +2225,25 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
         final android.app.Dialog[] d = new android.app.Dialog[1];
         LinearLayout box = sheetBox();
         sheetTitle(box, "⬇️  Hay una versión nueva", "TV Canales " + info.name + " · tenés la " + myVersionName());
+        boolean meter = metered();
+        sectionLabel(box, meter ? "Estás con datos móviles (pesa menos de 200 KB)" : "¿La instalo?");
+        // los botones van primero: así se ven siempre, aunque las novedades sean largas
+        View install = row("⬇️", meter ? "Bajar igual e instalar" : "Actualizar a la " + info.name,
+                "Se baja y se abre el instalador de Android", null, new Runnable() {
+                    @Override
+                    public void run() {
+                        d[0].dismiss();
+                        downloadUpdate(info);
+                    }
+                });
+        addRow(box, install);
+        View later = row("🕐", "Ahora no", "Queda en Ajustes → Buscar actualización", null, new Runnable() {
+            @Override
+            public void run() {
+                d[0].dismiss();
+            }
+        });
+        addRow(box, later);
         if (info.notes.length() > 0) {
             sectionLabel(box, "Novedades");
             TextView t = new TextView(this);
@@ -2219,25 +2253,9 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
             t.setPadding(dp(4), 0, dp(4), dp(8));
             box.addView(t);
         }
-        sectionLabel(box, metered() ? "Estás con datos móviles" : "¿La instalo?");
-        List<View> tiles = new ArrayList<View>();
-        tiles.add(tile("⬇️", metered() ? "Bajar igual" : "Actualizar", true, new Runnable() {
-            @Override
-            public void run() {
-                d[0].dismiss();
-                downloadUpdate(info);
-            }
-        }));
-        tiles.add(tile("🕐", "Ahora no", true, new Runnable() {
-            @Override
-            public void run() {
-                d[0].dismiss();
-            }
-        }));
-        tileGrid(box, tiles);
         d[0] = sheet(box, false);
         if (isTv) {
-            tiles.get(metered() ? 1 : 0).requestFocus();
+            (meter ? later : install).requestFocus();
         }
     }
 
@@ -2260,7 +2278,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
                 if (dir != null) {
                     dir.mkdirs();
                 }
-                String err = downloadToFile(Update.APK_URL, f);
+                String err = downloadToFile(info.apkUrl(), f);
                 String problem = err;
                 if (err == null) {
                     android.content.pm.PackageInfo pi = getPackageManager().getPackageArchiveInfo(f.getPath(), 0);
@@ -3378,16 +3396,37 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
     }
 
     private android.app.Dialog sheet(View content, final boolean isMainMenu, final Runnable onClose) {
+        if (currentSheet != null && currentSheet.isShowing()) {
+            currentSheet.dismiss(); // una hoja por vez: la nueva reemplaza a la anterior (antes quedaban apiladas)
+        }
         final android.app.Dialog d = new android.app.Dialog(this);
         d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
-        android.widget.ScrollView sv = new android.widget.ScrollView(this);
+        // nunca más alta que el 88 % de la pantalla: si el contenido no entra, se desliza (antes quedaba cortado abajo)
+        final int maxH = (int) (getResources().getDisplayMetrics().heightPixels * 0.88f);
+        android.widget.ScrollView sv = new android.widget.ScrollView(this) {
+            @Override
+            protected void onMeasure(int widthSpec, int heightSpec) {
+                super.onMeasure(widthSpec, View.MeasureSpec.makeMeasureSpec(maxH, View.MeasureSpec.AT_MOST));
+            }
+        };
         sv.setFillViewport(true);
+        sv.setClipToPadding(false);
+        sv.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
+            @Override
+            public android.view.WindowInsets onApplyWindowInsets(View v, android.view.WindowInsets insets) {
+                v.setPadding(0, 0, 0, insets.getSystemWindowInsetBottom()); // lo de abajo no queda bajo la barra
+                return insets;
+            }
+        });
         sv.addView(content);
         content.setBackground(round(SHEET, 22));
         d.setContentView(sv);
         d.setOnDismissListener(new DialogInterface.OnDismissListener() {
             @Override
             public void onDismiss(DialogInterface dialog) {
+                if (currentSheet == d) {
+                    currentSheet = null;
+                }
                 if (isMainMenu) {
                     menuOpen = false;
                 }
@@ -3404,6 +3443,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
             w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
             w.setDimAmount(0.55f);
         }
+        currentSheet = d;
         d.show();
         if (w != null) {
             if (isTv) {
@@ -3415,6 +3455,27 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
             }
         }
         return d;
+    }
+
+    /** La hoja abierta ahora (para que una nueva la reemplace en vez de quedar encima). */
+    private android.app.Dialog currentSheet;
+
+    /** Interruptor con aspecto Material (palanca celeste), sin el textito "ACTIVADO" que mostraba el tema viejo. */
+    private android.widget.Switch makeSwitch() {
+        android.widget.Switch sw = new android.widget.Switch(
+                new android.view.ContextThemeWrapper(this, android.R.style.Theme_Material));
+        sw.setShowText(false);
+        sw.setTextOn("");
+        sw.setTextOff("");
+        sw.setText(null);
+        if (Build.VERSION.SDK_INT >= 23) {
+            int[][] states = {{android.R.attr.state_checked}, {}};
+            sw.setThumbTintList(new android.content.res.ColorStateList(states, new int[] {ACCENT, Color.rgb(190, 196, 206)}));
+            sw.setTrackTintList(new android.content.res.ColorStateList(states,
+                    new int[] {Color.argb(140, Color.red(ACCENT), Color.green(ACCENT), Color.blue(ACCENT)),
+                        Color.argb(90, 255, 255, 255)}));
+        }
+        return sw;
     }
 
     private LinearLayout sheetBox() {
@@ -3660,7 +3721,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
         LinearLayout box = sheetBox();
         sheetTitle(box, "⚙️  Ajustes", null);
         sectionLabel(box, "Canales");
-        final android.widget.Switch hide = new android.widget.Switch(this);
+        final android.widget.Switch hide = makeSwitch();
         hide.setChecked(hideDead());
         View first = row("🙈", "Ocultar canales sin señal", "Si no, van grises al final de la guía", hide, new Runnable() {
             @Override
@@ -3676,7 +3737,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
                 forgetDeadChannels();
             }
         }));
-        final android.widget.Switch resume = new android.widget.Switch(this);
+        final android.widget.Switch resume = makeSwitch();
         resume.setChecked(prefs.getBoolean("resumeLast", true));
         addRow(box, row("▶️", "Al abrir, seguir con el último canal", "Si no, empieza por el primero (El Trece)", resume,
                 new Runnable() {
@@ -3686,7 +3747,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
                     }
                 }));
         sectionLabel(box, "Reproducción");
-        final android.widget.Switch preSw = new android.widget.Switch(this);
+        final android.widget.Switch preSw = makeSwitch();
         preSw.setChecked(preloadOn());
         addRow(box, row("⏭️", "Precargar el canal siguiente", "Cambio al instante. Usa más Wi-Fi; con datos móviles nunca precarga",
                 preSw, new Runnable() {
@@ -3713,7 +3774,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
                 }));
         if (pipSupported()) {
             sectionLabel(box, "Ventana flotante");
-            final android.widget.Switch pip = new android.widget.Switch(this);
+            final android.widget.Switch pip = makeSwitch();
             pip.setChecked(prefs.getBoolean("autoPip", false));
             addRow(box, row("🖼️", "Al salir de la app, seguir en ventana flotante", null, pip, new Runnable() {
                 @Override

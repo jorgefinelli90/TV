@@ -30,6 +30,21 @@ public class UpdateTest {
         check(Update.parse("{\"versionCode\":0,\"versionName\":\"2.7\"}") == null, "versionCode 0: no vale");
         check(Update.parse("{\"versionCode\":18,\"versionName\":\"\"}") == null, "sin nombre: no vale");
         check(Update.parse("<html>404</html>") == null, "una página de error no es una versión");
+        // commit exacto: sin copias viejas de GitHub
+        String sha = "c889eab8edfd7f42ded05e5ca4d274be325e81d5";
+        check(Update.parseSha(sha + "\n").equals(sha), "lee el identificador del último commit");
+        check(Update.parseSha("C889EAB8EDFD7F42DED05E5CA4D274BE325E81D5").equals(sha), "en mayúsculas también");
+        check(Update.parseSha("{\"message\":\"API rate limit exceeded\"}") == null, "un error de GitHub no es un commit");
+        check(Update.parseSha("") == null && Update.parseSha(null) == null, "vacío => null");
+        check(Update.jsonUrl(sha).equals("https://raw.githubusercontent.com/jorgefinelli90/TV/" + sha + "/apk/version.json"),
+                "version.json del commit exacto");
+        check(Update.jsonUrl(null).equals(Update.JSON_URL), "sin commit: el version.json de la rama, como antes");
+        Update.Info pinned = Update.parse("{\"versionCode\":21,\"versionName\":\"3.0\"}", sha);
+        check(pinned.apkUrl().equals("https://raw.githubusercontent.com/jorgefinelli90/TV/" + sha + "/apk/tvcanales.apk"),
+                "el APK sale del mismo commit que el aviso");
+        check(Update.parse("{\"versionCode\":21,\"versionName\":\"3.0\"}", "basura").apkUrl().equals(Update.APK_URL),
+                "commit inválido: el APK de la rama");
+        check(Update.parse("{\"versionCode\":21,\"versionName\":\"3.0\"}").sha == null, "sin commit => sha null");
         check(Update.parse(null) == null, "sin respuesta: null");
 
         check(Update.isNewer(i, 16), "17 es más nueva que la 16 instalada");

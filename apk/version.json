@@ -1,8 +1,9 @@
 {
-  "versionCode": 20,
-  "versionName": "2.9",
+  "versionCode": 21,
+  "versionName": "3.0",
   "novedades": [
-    "Pestaña nueva Streaming con Luzu, Olga, Vorterix, Gelatina y más, en vivo",
-    "Los más vistos primero"
+    "La actualización aparece apenas se publica (antes podía tardar unos minutos)",
+    "Las ventanas ya no se apilan ni quedan cortadas: el botón Actualizar se ve siempre",
+    "Interruptores de Ajustes más claros"
   ]
 }

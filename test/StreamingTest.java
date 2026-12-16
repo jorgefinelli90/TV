@@ -213,6 +213,7 @@ public class StreamingTest {
             System.exit(1);
         }
         System.out.println("TODO OK (streaming)");
+        System.exit(0); // los hilos de StreamProbe no son de fondo: sin esto la prueba no termina nunca
     }
 
     static void listTests() {
