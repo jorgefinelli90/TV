@@ -18,13 +18,18 @@ public final class Tabs {
     public static final int FOOTBALL = 7;
     /** Lo argentino que no entra en la grilla: canales del interior, radios, religiosos, versiones repetidas. */
     public static final int INTERIOR = 8;
+    /** Canales de streaming argentinos (Luzu, Olga, Vorterix…): ver Streaming. */
+    public static final int STREAMING = 9;
     /** Nombre de cada pestaña, por su número (el número es lo que se guarda: no cambiarlo). */
     public static final String[] NAMES = {"Argentina", "Documentales", "Películas", "Favoritos", "Recientes", "Todo", "Noticias",
-        "Fútbol", "Interior y más"};
+        "Fútbol", "Interior y más", "Streaming"};
     /** Ícono de cada pestaña, por su número. */
-    public static final String[] ICONS = {"🇦🇷", "🌍", "🎬", "⭐", "🕘", "📺", "📰", "⚽", "🧭"};
-    /** Orden en que se muestran ("Interior y más" al final, para que no moleste). */
-    public static final int[] ORDER = {FAVORITES, ARGENTINA, FOOTBALL, NEWS, DOCS, MOVIES, RECENT, ALL, INTERIOR};
+    public static final String[] ICONS = {"🇦🇷", "🌍", "🎬", "⭐", "🕘", "📺", "📰", "⚽", "🧭", "🎙️"};
+    /**
+     * Orden en que se muestran: Streaming después de Fútbol y Noticias (así esas no se mueven de lugar) y
+     * "Interior y más" al final, para que no moleste.
+     */
+    public static final int[] ORDER = {FAVORITES, ARGENTINA, FOOTBALL, NEWS, STREAMING, DOCS, MOVIES, RECENT, ALL, INTERIOR};
 
     private static final String[] DOC_CATS = {"documentary", "science", "history", "nature", "travel", "animals"};
     private static final String[] DOC_WORDS = {"document", "docu", "histor", "natur", "discovery", "animal",
@@ -165,10 +170,21 @@ public final class Tabs {
         if (tab == INTERIOR) {
             return Grilla.interior(all);
         }
+        if (tab == STREAMING) {
+            for (int i = 0; i < all.size(); i++) {
+                if (Streaming.isStreaming(all.get(i))) {
+                    out.add(all.get(i)); // en el orden de Streaming.CHANNELS: los más vistos primero
+                }
+            }
+            return out;
+        }
         // Fútbol, Noticias, Documentales y Películas: primero los argentinos (en el orden de la grilla), después el resto
         List<M3u.Channel> rest = new ArrayList<M3u.Channel>();
         for (int i = 0; i < all.size(); i++) {
             M3u.Channel c = all.get(i);
+            if (Streaming.isStreaming(c)) {
+                continue; // tienen su propia pestaña
+            }
             boolean in = tab == DOCS ? isDoc(c) : tab == MOVIES ? isMovie(c) : tab == NEWS ? isNews(c)
                     : tab == FOOTBALL && isFootball(c);
             if (in) {

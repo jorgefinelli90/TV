@@ -220,7 +220,7 @@ public final class Grilla {
         java.util.Arrays.fill(bestKey, Integer.MAX_VALUE);
         for (int i = 0; i < n; i++) {
             M3u.Channel c = all.get(i);
-            if (!c.country.equals("ar") && c.country.length() > 0) {
+            if (!c.country.equals("ar") && c.country.length() > 0 || Streaming.isStreaming(c)) {
                 continue;
             }
             int[] h = match(c);
@@ -240,7 +240,7 @@ public final class Grilla {
             int[] h = hits[i];
             if (h != null && h[1] == bestKey[h[0]]) {
                 byEntry.get(h[0]).add(c);
-            } else if (c.country.equals("ar")) {
+            } else if (c.country.equals("ar") && !Streaming.isStreaming(c)) { // streaming: tiene su propia pestaña
                 interior.add(c);
             }
         }
