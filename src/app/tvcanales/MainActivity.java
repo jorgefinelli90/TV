@@ -910,6 +910,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
         direction = delta > 0 ? 1 : -1;
         skipChain = 0;
         statusRetry = false;
+        openInYoutube = null;
         hideStatus();
         go(current + delta);
     }
@@ -917,6 +918,16 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
     private void retry() {
         statusRetry = false;
         hideStatus();
+        if (openInYoutube != null) {
+            String link = openInYoutube;
+            openInYoutube = null;
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(link)));
+            } catch (Exception e) {
+                toast("No encontré la app de YouTube en este equipo");
+            }
+            return;
+        }
         skipChain = 0;
         if (channels.isEmpty()) {
             if (!loading) {
@@ -1530,7 +1541,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
         c.setConnectTimeout(10000);
         c.setReadTimeout(20000);
         c.setUseCaches(false);
-        c.setRequestProperty("User-Agent", "TVCanales/3.1");
+        c.setRequestProperty("User-Agent", "TVCanales/3.2");
         if (accept != null) {
             c.setRequestProperty("Accept", accept);
         }
@@ -2059,6 +2070,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
         started = true;
         current = ((index % n) + n) % n;
         final int my = ++token;
+        openInYoutube = null;
         cancelTimers();
         stopPlayback();
         rendered = false;
@@ -2149,6 +2161,24 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
 
     /** Por qué falló el último canal de streaming (null: simplemente no estaba en vivo). */
     private String streamFailReason;
+    /** Si no se pudo abrir un vivo de YouTube: el enlace para verlo en la app de YouTube con el próximo toque. */
+    private String openInYoutube;
+
+    /** Enlace al vivo en YouTube: el video exacto si se sabe (lo abre también la app de la tele), si no la página /live. */
+    private String youtubeLink(M3u.Channel c, String why) {
+        String page = null;
+        for (M3u.Channel v : variants(c)) {
+            if (Streaming.kindOf(v.url) == Streaming.YOUTUBE) {
+                page = v.url;
+                break;
+            }
+        }
+        if (page == null) {
+            return null;
+        }
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("video ([A-Za-z0-9_-]{11})").matcher(why);
+        return m.find() ? "https://www.youtube.com/watch?v=" + m.group(1) : page;
+    }
 
     /**
      * Se probaron todas las señales del canal. Uno de streaming que no está en vivo se queda en pantalla con un aviso (no
@@ -2166,13 +2196,22 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
         streamFailReason = null;
         stopPlayback();
         setLoading(false);
-        showOsd(null, false);
+        handler.removeCallbacks(hideOsd);
+        osdCard.setVisibility(View.GONE); // que el cartel del canal no tape el aviso ni se coma el toque
         statusRetry = true;
         if (why == null) {
+            openInYoutube = null;
             showStatus("📴  " + c.name + " no está en vivo ahora.\n"
                     + "Los canales de streaming transmiten en horarios fijos.\n" + tapOrOk() + " para volver a mirar.");
         } else {
-            showStatus("No pude abrir el vivo de " + c.name + ".\n(" + why + ")\n" + tapOrOk() + " para reintentar.");
+            log("Streaming " + c.name + " sin abrir: " + why);
+            openInYoutube = youtubeLink(c, why);
+            if (openInYoutube != null) {
+                showStatus("No pude abrir el vivo de " + c.name + " dentro de la app\n(YouTube lo está bloqueando).\n\n"
+                        + tapOrOk() + " para verlo en la app de YouTube.");
+            } else {
+                showStatus("No pude abrir el vivo de " + c.name + ".\n" + tapOrOk() + " para reintentar.");
+            }
         }
         if (searchOpen) {
             adapter.notifyDataSetChanged();

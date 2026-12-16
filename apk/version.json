@@ -1,9 +1,9 @@
 {
-  "versionCode": 22,
-  "versionName": "3.1",
+  "versionCode": 23,
+  "versionName": "3.2",
   "novedades": [
-    "Streaming: los canales ya no se ocultan; marcan 🔴 en vivo o fuera del aire",
-    "Si elegís uno que no está transmitiendo, te avisa en vez de saltar a otro canal",
-    "YouTube: nueva forma de encontrar el vivo, con respaldos"
+    "Streaming: nueva forma de abrir los vivos de YouTube",
+    "Si YouTube lo bloquea, un toque abre el vivo en la app de YouTube",
+    "Arreglado: tocar el aviso de un canal de streaming no hacía nada"
   ]
 }

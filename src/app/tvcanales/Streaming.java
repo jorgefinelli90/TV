@@ -66,20 +66,28 @@ public final class Streaming {
     /** Para pedirle a YouTube los datos del video en vivo como lo hacen sus apps (respaldo si la página no trae la lista). */
     static String youtubeApi = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false";
 
+    /** iPhone con Safari: la versión móvil de YouTube (m.youtube.com), que al iPhone le da el vivo en HLS. */
+    static final String IPHONE_UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_3_2 like Mac OS X) AppleWebKit/605.1.15 "
+            + "(KHTML, like Gecko) Version/18.3.1 Mobile/15E148 Safari/604.1";
+
+    public static final int YT_TV = 0;
+    public static final int YT_MWEB = 1;
+    public static final int YT_WEB = 2;
+    public static final int YT_ANDROID = 3;
+
     /**
      * Apps de YouTube que se prueban, en orden, si la página no trajo la lista HLS: nombre, versión, número de cliente,
-     * User-Agent y datos extra del equipo. Son las que hoy dan la lista HLS del vivo sin pedir más permisos.
+     * User-Agent y datos extra del equipo. Versiones de julio de 2026 (las de yt-dlp). Sin iOS (desde 2026 su vivo se corta
+     * a los 30 segundos sin un permiso especial) ni Android VR (YouTube lo bloqueó en agosto de 2026).
      */
     static final String[][] YT_CLIENTS = {
-        {"ANDROID_VR", "1.62.27", "28",
-            "com.google.android.apps.youtube.vr.oculus/1.62.27 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
-            "\"deviceMake\":\"Oculus\",\"deviceModel\":\"Quest 3\",\"androidSdkVersion\":32,\"osName\":\"Android\","
-                + "\"osVersion\":\"12L\","},
-        {"IOS", "20.10.4", "5", "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
-            "\"deviceMake\":\"Apple\",\"deviceModel\":\"iPhone16,2\",\"osName\":\"iPhone\","
-                + "\"osVersion\":\"18.3.2.22D82\","},
-        {"TVHTML5", "7.20250120.19.00", "7", "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version", ""},
+        {"TVHTML5", "7.20260707.07.00", "7", "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version", ""},
+        {"MWEB", "2.20260708.05.00", "2", IPHONE_UA, ""},
+        {"WEB", "2.20260708.00.00", "1", SAFARI_UA, ""},
+        {"ANDROID", "21.26.364", "3", "com.google.android.youtube/21.26.364 (Linux; U; Android 14) gzip",
+            "\"androidSdkVersion\":34,\"osName\":\"Android\",\"osVersion\":\"14\","},
     };
+    static final String[] YT_CLIENT_LABELS = {"tv", "mweb", "web", "android"};
     /** Hasta dónde se lee la página de YouTube buscando el video (suele estar en los primeros cientos de KB). */
     static final int MAX_PAGE_BYTES = 3 * 1024 * 1024;
 
@@ -286,22 +294,108 @@ public final class Streaming {
         return true;
     }
 
-    /** Cuerpo del pedido de datos del video como la app [client] de YT_CLIENTS. */
     public static String youtubePlayerRequest(int client, String videoId) {
+        return youtubePlayerRequest(client, videoId, null, null);
+    }
+
+    /**
+     * Cuerpo del pedido de datos del video como la app [client] de YT_CLIENTS. [visitorData] es la "sesión" de visitante
+     * que dio la página (sin ella YouTube desconfía más); [version], la versión que dice la página (si es de esa app).
+     */
+    public static String youtubePlayerRequest(int client, String videoId, String visitorData, String version) {
         String[] c = YT_CLIENTS[client];
-        return "{\"context\":{\"client\":{\"clientName\":\"" + c[0] + "\",\"clientVersion\":\"" + c[1] + "\","
-                + c[4] + "\"hl\":\"es-419\",\"gl\":\"AR\",\"utcOffsetMinutes\":-180}},\"videoId\":"
+        String v = version != null ? version : c[1];
+        return "{\"context\":{\"client\":{\"clientName\":\"" + c[0] + "\",\"clientVersion\":" + MiniJson.quote(v) + ","
+                + c[4] + (visitorData != null ? "\"visitorData\":" + MiniJson.quote(visitorData) + "," : "")
+                + "\"hl\":\"es-419\",\"gl\":\"AR\",\"utcOffsetMinutes\":-180}},\"videoId\":"
                 + MiniJson.quote(videoId) + ",\"contentCheckOk\":true,\"racyCheckOk\":true}";
     }
 
-    /** Cabeceras del pedido de datos como la app [client]. */
     public static void youtubeClientHeaders(int client, Map<String, String> h) {
+        youtubeClientHeaders(client, h, null, null);
+    }
+
+    /** Cabeceras del pedido de datos como la app [client]. */
+    public static void youtubeClientHeaders(int client, Map<String, String> h, String visitorData, String version) {
         String[] c = YT_CLIENTS[client];
         h.put("User-Agent", c[3]);
         h.put("Content-Type", "application/json");
         h.put("X-YouTube-Client-Name", c[2]);
-        h.put("X-YouTube-Client-Version", c[1]);
-        h.put("Origin", "https://www.youtube.com");
+        h.put("X-YouTube-Client-Version", version != null ? version : c[1]);
+        h.put("Origin", client == YT_MWEB ? "https://m.youtube.com" : "https://www.youtube.com");
+        if (visitorData != null) {
+            h.put("X-Goog-Visitor-Id", visitorData);
+        }
+    }
+
+    /** La página móvil de YouTube (m.youtube.com) del mismo canal; en las pruebas, la misma dirección. */
+    public static String mobilePage(String url) {
+        return url.replace("://www.youtube.com/", "://m.youtube.com/").replace("://youtube.com/", "://m.youtube.com/");
+    }
+
+    /** Cabeceras para pedir la página móvil como un iPhone. */
+    public static void mobileHeaders(Map<String, String> h) {
+        h.put("User-Agent", IPHONE_UA);
+        h.put("Accept", "text/html,application/xhtml+xml");
+        h.put("Accept-Language", "es-AR,es;q=0.9");
+        h.put("Cookie", "SOCS=CAI; CONSENT=YES+");
+    }
+
+    /** La "sesión" de visitante que YouTube pone en la página (VISITOR_DATA); null si no está. */
+    public static String youtubeVisitorData(CharSequence page) {
+        String s = page.toString();
+        String v = stringAfter(s, "\"VISITOR_DATA\":\"");
+        return v != null ? v : stringAfter(s, "\"visitorData\":\"");
+    }
+
+    /** La versión de la app web que dice la página (INNERTUBE_CLIENT_VERSION); null si no está. */
+    public static String youtubeClientVersion(CharSequence page) {
+        String v = stringAfter(page.toString(), "\"INNERTUBE_CLIENT_VERSION\":\"");
+        return v != null && v.matches("[0-9.]{3,30}") ? v : null;
+    }
+
+    private static String stringAfter(String s, String key) {
+        int i = s.indexOf(key);
+        if (i < 0) {
+            return null;
+        }
+        int start = i + key.length();
+        int end = s.indexOf('"', start);
+        if (end < 0 || end - start > 200 || end == start) {
+            return null;
+        }
+        String v = unescapeJson(s.substring(start, end));
+        for (int k = 0; k < v.length(); k++) {
+            char ch = v.charAt(k);
+            if (ch < 33 || ch > 126) {
+                return null;
+            }
+        }
+        return v;
+    }
+
+    /** Resumen corto de lo que contestó YouTube (para Diagnóstico): "OK", "LOGIN_REQUIRED: ...", etc. */
+    public static String playabilitySummary(String json) {
+        String st = stringAfter(json, "\"playabilityStatus\":{\"status\":\"");
+        if (st == null) {
+            return "sin datos";
+        }
+        int i = json.indexOf("\"playabilityStatus\"");
+        String reason = i < 0 ? null : stringAfterLoose(json.substring(i, Math.min(json.length(), i + 600)), "\"reason\":\"");
+        return reason != null ? st + ": " + reason : st;
+    }
+
+    private static String stringAfterLoose(String s, String key) {
+        int i = s.indexOf(key);
+        if (i < 0) {
+            return null;
+        }
+        int end = s.indexOf('"', i + key.length());
+        if (end < 0) {
+            return null;
+        }
+        String r = unescapeJson(s.substring(i + key.length(), end));
+        return r.length() > 80 ? r.substring(0, 80) + "…" : r;
     }
 
     /** true si en la página ya se ve que no hay nada en vivo (así no se sigue leyendo de más). */

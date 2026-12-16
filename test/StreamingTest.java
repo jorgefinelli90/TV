@@ -34,6 +34,7 @@ public class StreamingTest {
     static volatile String lastPageUa = "";
     static volatile String lastApiBody = "";
     static volatile String lastApiUa = "";
+    static volatile String lastApiVisitor = "";
     static final List<String> apiClients = Collections.synchronizedList(new ArrayList<String>());
 
     static void check(boolean cond, String msg) {
@@ -194,7 +195,8 @@ public class StreamingTest {
         hls("/api");
         text("/@sinlista/live", 200, "text/html", "<html><head><link rel=\"canonical\" "
                 + "href=\"https://www.youtube.com/watch?v=AbCdEfGh_-1\"></head><body>" + padding(150 * 1024)
-                + "<script>var ytInitialPlayerResponse = {\"playabilityStatus\":{\"status\":\"OK\"},\"videoDetails\":"
+                + "<script>ytcfg.set({\"VISITOR_DATA\":\"Cgt4eHh4eHh4eA%3D%3D\",\"INNERTUBE_CLIENT_VERSION\":\"2.20261201.01.00\"});"
+                + "var ytInitialPlayerResponse = {\"playabilityStatus\":{\"status\":\"OK\"},\"videoDetails\":"
                 + "{\"videoId\":\"AbCdEfGh_-1\",\"isLive\":true}};</script></body></html>");
         // La página trae una lista, pero vencida (403): también se pasa al respaldo
         final String rota = (base + "/vencida/master.m3u8").replace("/", "\\/");
@@ -212,13 +214,14 @@ public class StreamingTest {
                 String body = readAll(ex.getRequestBody());
                 lastApiBody = body;
                 lastApiUa = String.valueOf(ex.getRequestHeaders().getFirst("User-Agent"));
+                lastApiVisitor = String.valueOf(ex.getRequestHeaders().getFirst("X-Goog-Visitor-Id"));
                 String name = String.valueOf(ex.getRequestHeaders().getFirst("X-YouTube-Client-Name"));
                 apiClients.add(name);
-                // Solo la segunda app (IOS) da la lista, y solo para el video en vivo
-                String resp = body.contains("\"AbCdEfGh_-1\"") && name.equals("5")
+                // Solo la segunda app (web móvil) da la lista, y solo para el video en vivo
+                String resp = body.contains("\"AbCdEfGh_-1\"") && name.equals("2")
                         ? "{\"playabilityStatus\":{\"status\":\"OK\"},\"streamingData\":{\"hlsManifestUrl\":\""
                         + base + "/api/master.m3u8\"}}"
-                        : "{\"playabilityStatus\":{\"status\":\"OK\"},\"streamingData\":{\"adaptiveFormats\":[]}}";
+                        : "{\"playabilityStatus\":{\"status\":\"LOGIN_REQUIRED\",\"reason\":\"Confirmá que no sos un bot\"}}";
                 reply(ex, 200, "application/json", resp.getBytes("UTF-8"));
             }
         });
@@ -359,7 +362,16 @@ public class StreamingTest {
         check(Streaming.youtubeVideoId("<link rel=\"canonical\" href=\"https://www.youtube.com/@luzutv\">") == null,
                 "la página del canal (sin vivo) no tiene video");
         check(Streaming.youtubeVideoId("{\"videoDetails\":{\"videoId\":\"<script>x\"}") == null, "id raro => null");
-        for (int i = 0; i < 3; i++) {
+        check("Cgt4eA%3D%3D".equals(Streaming.youtubeVisitorData("ytcfg.set({\"VISITOR_DATA\":\"Cgt4eA%3D%3D\"})")),
+                "saca la sesión de visitante");
+        check(Streaming.youtubeVisitorData("<html></html>") == null, "sin sesión => null");
+        check("2.20261201.01.00".equals(Streaming.youtubeClientVersion("\"INNERTUBE_CLIENT_VERSION\":\"2.20261201.01.00\"")),
+                "saca la versión de la app web");
+        check(Streaming.playabilitySummary("{\"playabilityStatus\":{\"status\":\"LOGIN_REQUIRED\",\"reason\":\"Sign in\"}}")
+                .equals("LOGIN_REQUIRED: Sign in"), "resume lo que contestó YouTube");
+        check(Streaming.mobilePage("https://www.youtube.com/@luzutv/live").equals("https://m.youtube.com/@luzutv/live"),
+                "página móvil");
+        for (int i = 0; i < 4; i++) {
             Map<String, Object> req = app.tvcanales.MiniJson.asMap(app.tvcanales.MiniJson.parse(
                     Streaming.youtubePlayerRequest(i, "dQw4w9WgXcQ")));
             check(req != null && "dQw4w9WgXcQ".equals(req.get("videoId")), "pedido a YouTube como app " + i + " es JSON válido");
@@ -397,8 +409,8 @@ public class StreamingTest {
         StreamProbe.Result r = p.probeNow(yt, new HashMap<String, String>());
         check(r.alive && r.playUrl != null && r.playUrl.startsWith(base + "/yt/v720/"),
                 "YouTube en vivo => reproduce su lista HLS, calidad liviana (" + r.reason + "): " + r.playUrl);
-        check(lastPageUa != null && lastPageUa.contains("Safari") && !lastPageUa.contains("Chrome"),
-                "pide la página como Safari (a Safari YouTube le da la lista HLS)");
+        check(lastPageUa != null && lastPageUa.contains("iPhone") && !lastPageUa.contains("Chrome"),
+                "pide la página móvil como iPhone (al iPhone YouTube le da la lista HLS)");
         check(p.state(yt) == StreamProbe.ALIVE && p.playUrl(yt).equals(r.playUrl), "recuerda la lista resuelta");
 
         r = p.probeNow(base + "/@redirige/live", new HashMap<String, String>());
@@ -418,16 +430,21 @@ public class StreamingTest {
         r = p.probeNow(base + "/@sinlista/live", new HashMap<String, String>());
         check(r.alive && r.playUrl != null && r.playUrl.startsWith(base + "/api/"),
                 "la página no trae la lista: se la pide a YouTube como sus apps y anda (" + r.reason + ")");
-        check(apiClients.size() == 2 && apiClients.get(0).equals("28") && apiClients.get(1).equals("5"),
-                "prueba las apps en orden y para apenas una anda: " + apiClients);
-        check(lastApiBody.contains("\"videoId\":\"AbCdEfGh_-1\"") && lastApiBody.contains("\"clientName\":\"IOS\""),
+        check(apiClients.size() == 2 && apiClients.get(0).equals("7") && apiClients.get(1).equals("2"),
+                "prueba las apps en orden (tele, web móvil…) y para apenas una anda: " + apiClients);
+        check(lastApiBody.contains("\"videoId\":\"AbCdEfGh_-1\"") && lastApiBody.contains("\"clientName\":\"MWEB\""),
                 "pide el video en vivo de la página");
-        check(lastApiUa.startsWith("com.google.ios.youtube/"), "con el User-Agent de la app");
+        check(lastApiBody.contains("\"clientVersion\":\"2.20261201.01.00\""), "web móvil con la versión que dice la página");
+        check(lastApiUa.contains("iPhone"), "con el User-Agent de esa app");
+        check(lastApiBody.contains("\"visitorData\":\"Cgt4eHh4eHh4eA%3D%3D\"") && lastApiVisitor.equals("Cgt4eHh4eHh4eA%3D%3D"),
+                "con la sesión de visitante de la página");
         r = p.probeNow(base + "/@listarota/live", new HashMap<String, String>());
         check(r.alive && r.playUrl.startsWith(base + "/api/"), "lista de la página vencida (403) => respaldo: " + r.reason);
         r = p.probeNow(base + "/@nadie/live", new HashMap<String, String>());
         check(!r.alive && !r.reason.equals(StreamProbe.NOT_LIVE) && r.reason.startsWith("YouTube:"),
                 "en vivo pero sin lista: no se confunde con \"no está en vivo\" (" + r.reason + ")");
+        check(r.reason.contains("video ZZZZZZZZZZZ") && r.reason.contains("tv LOGIN_REQUIRED: Confirmá que no sos un bot"),
+                "y en Diagnóstico queda qué contestó cada paso");
         r = p.probeNow(base + "/@noexiste/live", new HashMap<String, String>());
         check(!r.alive && r.reason.contains("404"), "usuario de YouTube equivocado => lo dice: " + r.reason);
 

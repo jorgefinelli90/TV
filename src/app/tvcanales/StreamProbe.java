@@ -264,7 +264,8 @@ public final class StreamProbe {
     /** Verificación bloqueante (también guarda el resultado en la memoria). */
     public Result probeNow(String url, Map<String, String> headers) {
         // un canal de streaming puede necesitar la página y después un pedido de respaldo: le toca el doble de tiempo
-        long deadline = System.currentTimeMillis() + (Streaming.isLivePage(url) ? 2L * budgetMs : budgetMs);
+        long deadline = System.currentTimeMillis() + (Streaming.kindOf(url) == Streaming.YOUTUBE ? 3L * budgetMs
+                : Streaming.isLivePage(url) ? 2L * budgetMs : budgetMs);
         Ctx ctx = new Ctx();
         Result r;
         try {
@@ -323,18 +324,24 @@ public final class StreamProbe {
     public static final String NOT_LIVE = "no está en vivo";
 
     /**
-     * YouTube: 1) la página /live como Safari (trae la lista HLS del vivo); 2) si no la trae pero hay un video en vivo,
-     * se le piden los datos del video como lo hacen las apps de YouTube, una por una. Cada lista que aparece se verifica
-     * de verdad (lista + segmento) antes de darla por buena.
+     * YouTube, de lo más liviano y probable a lo menos:
+     * 1) la página móvil /live como iPhone (al iPhone YouTube le da el vivo en HLS, y es más chica);
+     * 2) si no dijo qué video está en vivo, la página de escritorio como Safari;
+     * 3) con el video y la "sesión" de visitante de la página, se le piden los datos del vivo como sus apps (TV, web móvil,
+     *    web, Android), una por una.
+     * Cada lista que aparece se verifica de verdad (lista + segmento) antes de darla por buena. Lo que contestó cada paso
+     * queda en el motivo, para Diagnóstico.
      */
     private Result probeYoutube(String url, long deadline, Ctx ctx) throws IOException {
+        StringBuilder notes = new StringBuilder();
         Map<String, String> h = new HashMap<String, String>();
-        Streaming.youtubeHeaders(h);
-        PageScan page = youtubePage(url, h, deadline, ctx);
+        Streaming.mobileHeaders(h);
+        PageScan page = youtubePage(Streaming.mobilePage(url), h, deadline, ctx);
+        notes.append("móvil ").append(page.describe());
         if (page.httpCode == 404) {
             return dead("YouTube: el canal no existe (404)");
         }
-        if (page.offline || page.videoId == null && page.hls == null) {
+        if (page.offline) {
             return dead(NOT_LIVE);
         }
         Result last = null;
@@ -343,32 +350,58 @@ public final class StreamProbe {
             if (last.alive) {
                 return last;
             }
+            notes.append(" → ").append(last.reason);
+        }
+        if (page.videoId == null) {
+            Map<String, String> hd = new HashMap<String, String>();
+            Streaming.youtubeHeaders(hd);
+            PageScan desk = youtubePage(url, hd, deadline, ctx);
+            notes.append("; escritorio ").append(desk.describe());
+            if (desk.httpCode == 404) {
+                return dead("YouTube: el canal no existe (404)");
+            }
+            if (desk.offline || desk.videoId == null && desk.hls == null) {
+                return dead(NOT_LIVE);
+            }
+            if (desk.hls != null) {
+                last = checkStreamSafe(desk.hls, deadline, ctx);
+                if (last.alive) {
+                    return last;
+                }
+                notes.append(" → ").append(last.reason);
+            }
+            page.videoId = desk.videoId;
+            if (page.visitorData == null) {
+                page.visitorData = desk.visitorData;
+            }
         }
         if (page.videoId != null) {
             for (int i = 0; i < Streaming.YT_CLIENTS.length; i++) {
                 if (deadline - System.currentTimeMillis() < 1500) {
+                    notes.append("; sin tiempo");
                     break;
                 }
-                String hls;
+                String version = i == Streaming.YT_MWEB ? page.clientVersion : null;
+                String[] got;
                 try {
-                    hls = youtubeApiHls(i, page.videoId, deadline, ctx);
+                    got = youtubeApiHls(i, page.videoId, page.visitorData, version, deadline, ctx);
                 } catch (IOException e) {
+                    notes.append("; ").append(Streaming.YT_CLIENT_LABELS[i]).append(" red");
                     continue;
                 }
-                if (hls == null) {
+                notes.append("; ").append(Streaming.YT_CLIENT_LABELS[i]).append(' ').append(got[1]);
+                if (got[0] == null) {
                     continue;
                 }
-                Result r = checkStreamSafe(hls, deadline, ctx);
+                Result r = checkStreamSafe(got[0], deadline, ctx);
                 if (r.alive) {
                     return r;
                 }
+                notes.append(" → ").append(r.reason);
                 last = r;
             }
         }
-        if (last != null) {
-            return dead("YouTube: la lista del vivo no anduvo (" + last.reason + ")");
-        }
-        return dead("YouTube: en vivo, pero no dio la lista HLS");
+        return dead("YouTube: en vivo, pero no dio la lista HLS [" + notes + "]");
     }
 
     private Result checkStreamSafe(String hls, long deadline, Ctx ctx) {
@@ -379,16 +412,19 @@ public final class StreamProbe {
         }
     }
 
-    /** Lista HLS del vivo según la app [client] de YouTube; null si no la dio. */
-    private String youtubeApiHls(int client, String videoId, long deadline, Ctx ctx) throws IOException {
+    /** {lista HLS del vivo o null, resumen de lo que contestó} según la app [client] de YouTube. */
+    private String[] youtubeApiHls(int client, String videoId, String visitorData, String version, long deadline,
+                                   Ctx ctx) throws IOException {
         Map<String, String> h = new HashMap<String, String>();
-        Streaming.youtubeClientHeaders(client, h);
-        Fetched f = post(Streaming.youtubeApi, h, Streaming.youtubePlayerRequest(client, videoId), deadline, ctx,
-                1024 * 1024);
+        Streaming.youtubeClientHeaders(client, h, visitorData, version);
+        Fetched f = post(Streaming.youtubeApi, h, Streaming.youtubePlayerRequest(client, videoId, visitorData, version),
+                deadline, ctx, 1024 * 1024);
         if (f.code != 200) {
-            return null;
+            return new String[] {null, "HTTP " + f.code};
         }
-        return Streaming.youtubeHls(f.text());
+        String text = f.text();
+        String hls = Streaming.youtubeHls(text);
+        return new String[] {hls, hls != null ? "con HLS" : Streaming.playabilitySummary(text) + " sin HLS"};
     }
 
     /** Verifica un stream común (HLS o directo). */
@@ -614,7 +650,18 @@ public final class StreamProbe {
         int httpCode;
         String hls;
         String videoId;
+        String visitorData;
+        String clientVersion;
         boolean offline;
+        int bytes;
+
+        String describe() {
+            if (httpCode != 200) {
+                return "HTTP " + httpCode;
+            }
+            return (bytes / 1024) + " KB" + (hls != null ? ", con HLS" : ", sin HLS") + (videoId != null ? ", video " + videoId : ", sin video")
+                    + (visitorData != null ? "" : ", sin sesión");
+        }
     }
 
     /**
@@ -682,10 +729,17 @@ public final class StreamProbe {
                 break;
             }
             page.append(buf, 0, n);
+            ps.bytes = page.length();
             // solo se revisa lo nuevo (con un margen por si la clave quedó cortada entre dos pedazos)
             CharSequence tail = page.subSequence(Math.max(0, from - 8192), page.length());
             if (ps.videoId == null) {
                 ps.videoId = Streaming.youtubeVideoId(tail);
+            }
+            if (ps.visitorData == null) {
+                ps.visitorData = Streaming.youtubeVisitorData(tail);
+            }
+            if (ps.clientVersion == null) {
+                ps.clientVersion = Streaming.youtubeClientVersion(tail);
             }
             String hls = Streaming.youtubeHls(tail);
             if (hls != null) {
