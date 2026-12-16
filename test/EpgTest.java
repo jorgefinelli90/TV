@@ -10,7 +10,10 @@ import java.io.FileInputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.List;
 import java.util.Map;
 import java.util.zip.GZIPOutputStream;
@@ -38,7 +41,10 @@ public class EpgTest {
     public static void main(String[] args) throws Exception {
         timeTest();
         parseTest();
+        sourcesTest();
+        variantsTest();
         realPluto();
+        realArgentina();
         newsTest();
         System.out.println(fails == 0 ? "TODO OK" : fails + " fallas");
         System.exit(fails == 0 ? 0 : 1);
@@ -137,6 +143,183 @@ public class EpgTest {
         check(into.size() == 3, "las otras guías completan los canales que faltan");
     }
 
+    static void sourcesTest() {
+        System.out.println("--- guías que se bajan ---");
+        Set<String> ids = new HashSet<String>();
+        int iptv = -1;
+        int share = -1;
+        boolean https = true;
+        for (int i = 0; i < Epg.SOURCES.length; i++) {
+            String[] s = Epg.SOURCES[i];
+            ids.add(s[0]);
+            https &= s[2].startsWith("https://");
+            if (s[0].equals("ar_iptv")) {
+                iptv = i;
+            }
+            if (s[0].equals("ar")) {
+                share = i;
+            }
+        }
+        check(ids.size() == Epg.SOURCES.length, "ids distintos (cada guía en su archivo)");
+        check(https, "todas por https");
+        check(iptv >= 0 && Epg.SOURCES[iptv][2].contains("epg-argentina"), "está la guía argentina con ids de iptv-org");
+        check(share >= 0 && Epg.SOURCES[share][2].contains("epgshare01"), "epgshare01 sigue (mismo id: no se vuelve a bajar de cero)");
+        check(iptv < share, "la guía con ids de iptv-org se lee antes que epgshare01 (la primera gana)");
+        check(Epg.SOURCES[0][0].equals("pluto"), "Pluto sigue primera");
+    }
+
+    static String prog(String ch, String start, String stop, String title) {
+        return "<programme start=\"" + start + " +0000\" stop=\"" + stop + " +0000\" channel=\"" + ch + "\"><title>"
+                + title + "</title></programme>\n";
+    }
+
+    static int sameStart(List<Epg.Prog> l) {
+        int d = 0;
+        for (int i = 1; l != null && i < l.size(); i++) {
+            if (l.get(i).start == l.get(i - 1).start) {
+                d++;
+            }
+        }
+        return d;
+    }
+
+    /** Guías con los ids de iptv-org: varias variantes del mismo canal (@SD, @HD, @South…). */
+    static void variantsTest() throws Exception {
+        System.out.println("--- variantes del mismo canal (ids de iptv-org) ---");
+        String a = "20261215120000";
+        String b = "20261215130000";
+        String c = "20261215140000";
+        StringBuilder x = new StringBuilder("<tv>\n");
+        String[] dis = {"DisneyChannelLatinAmerica.ar@Panregional", "DisneyChannelLatinAmerica.ar@PanregionalHD",
+            "DisneyChannelLatinAmerica.ar@South"};
+        for (String d : dis) {
+            x.append("<channel id=\"").append(d).append("\"><display-name>Disney Channel Latin America</display-name></channel>\n");
+        }
+        x.append("<channel id=\"ElTrece.ar@HD\"><display-name>El Trece HD</display-name></channel>\n");
+        x.append("<channel id=\"ElTrece.ar@SD\"><display-name>El Trece (1080p)</display-name></channel>\n");
+        x.append("<channel id=\"tn-123\"><display-name>TN</display-name></channel>\n");
+        x.append("<channel id=\"TN.ar@SD\"><display-name>TN (1080p)</display-name></channel>\n");
+        x.append("<channel id=\"TelevisionPublica.ar@SD\"><display-name>Television Publica (1080p)</display-name></channel>\n");
+        x.append("<channel id=\"Telefe.ar@SD\"><display-name>Telefe (1080p)</display-name></channel>\n");
+        x.append("<channel id=\"TelefeBuenosAires.ar@SD\"><display-name>Telefe Buenos Aires (1080p)</display-name></channel>\n");
+        for (String d : dis) {
+            x.append(prog(d, a, b, "Phineas y Ferb")).append(prog(d, b, c, "Bluey"));
+        }
+        // primero aparece la variante que no es la de la lista, después la exacta
+        x.append(prog("ElTrece.ar@HD", a, b, "De otra variante"));
+        x.append(prog("ElTrece.ar@SD", a, b, "Puro show")).append(prog("ElTrece.ar@SD", b, c, "Telenoche"));
+        // primero el mismo canal por nombre, después por id
+        x.append(prog("tn-123", a, b, "Por nombre"));
+        x.append(prog("TN.ar@SD", a, b, "TN central"));
+        x.append(prog("TelevisionPublica.ar@SD", a, b, "Visión 7"));
+        x.append(prog("Telefe.ar@SD", a, b, "Telefe noticias"));
+        x.append(prog("TelefeBuenosAires.ar@SD", a, b, "Telefe noticias BA"));
+        x.append("</tv>\n");
+
+        List<M3u.Channel> chans = new ArrayList<M3u.Channel>();
+        M3u.Channel disPan = ch("Disney Channel Latin America (1080p)", "DisneyChannelLatinAmerica.ar@Panregional", "");
+        M3u.Channel disSouth = ch("Disney Channel Latin America South", "DisneyChannelLatinAmerica.ar@South", "");
+        M3u.Channel trece = ch("El Trece (1080p)", "ElTrece.ar@SD", "");
+        M3u.Channel tn = ch("TN (1080p)", "TN.ar@SD", "");
+        M3u.Channel publica = ch("TV Publica (1080p)", "", ""); // así viene en la lista de iptv-org: sin id ni país
+        M3u.Channel fueguina = ch("TV Publica Fueguina (1080p)", "TVPublicaFueguina.ar@SD", "");
+        M3u.Channel telefe = ch("Telefe (720p)", "Telefe.ar@SD", "");
+        M3u.Channel telefeBa = ch("Telefe Buenos Aires (1080p)", "TelefeBuenosAires.ar@SD", "");
+        Collections.addAll(chans, disPan, disSouth, trece, tn, publica, fueguina, telefe, telefeBa);
+        Map<String, List<Epg.Prog>> g = parse(x.toString(), chans, true);
+
+        List<Epg.Prog> dp = g.get(Sources.keyOf(disPan));
+        check(dp != null && dp.size() == 2 && sameStart(dp) == 0,
+                "Disney: el mismo programa en 3 variantes no se repite (" + (dp == null ? 0 : dp.size()) + " programas)");
+        List<Epg.Prog> ds = g.get(Sources.keyOf(disSouth));
+        check(ds != null && ds.size() == 2, "Disney South toma su propia variante");
+        List<Epg.Prog> tr = g.get(Sources.keyOf(trece));
+        check(tr != null && tr.size() == 2 && tr.get(0).title.equals("Puro show"),
+                "El Trece: gana la variante exacta (@SD) aunque aparezca después");
+        List<Epg.Prog> t = g.get(Sources.keyOf(tn));
+        check(t != null && t.size() == 1 && t.get(0).title.equals("TN central"), "TN: el id gana al nombre");
+        List<Epg.Prog> tp = g.get(Sources.keyOf(publica));
+        check(tp != null && tp.size() == 1, "\"Televisión Pública\" de la guía = \"TV Publica\" de la lista (sin id ni país)");
+        check(!g.containsKey(Sources.keyOf(fueguina)), "TV Pública Fueguina no se lleva la guía de la TV Pública");
+        List<Epg.Prog> tf = g.get(Sources.keyOf(telefe));
+        List<Epg.Prog> tb = g.get(Sources.keyOf(telefeBa));
+        check(tf != null && tf.size() == 1 && tf.get(0).title.equals("Telefe noticias")
+                && tb != null && tb.size() == 1 && tb.get(0).title.equals("Telefe noticias BA"),
+                "Telefe y Telefe Buenos Aires, cada uno con la suya");
+        check(Epg.looseName("Televisión Pública Argentina").equals(Epg.looseName("TV Publica (1080p)")),
+                "Televisión = TV en los nombres");
+    }
+
+    /** "Ahora" para las pruebas con datos reales: la mitad de lo que trae la guía, así andan con un archivo de otro día. */
+    static long middleOf(Map<String, List<Epg.Prog>> all) {
+        List<Long> starts = new ArrayList<Long>();
+        for (List<Epg.Prog> ps : all.values()) {
+            for (Epg.Prog p : ps) {
+                starts.add(p.start);
+            }
+        }
+        Collections.sort(starts);
+        return starts.isEmpty() ? System.currentTimeMillis() : starts.get(starts.size() / 2);
+    }
+
+    /** Con datos reales: REAL_AR=ar.m3u de iptv-org y REAL_AREPG=una guía argentina (de cualquiera de las fuentes). */
+    static void realArgentina() throws Exception {
+        String epg = System.getProperty("real.arepg");
+        String ar = System.getProperty("real.ar");
+        if (epg == null || ar == null || !new File(epg).exists() || !new File(ar).exists()) {
+            System.out.println("(sin guía argentina real: se saltea)");
+            return;
+        }
+        System.out.println("--- guía argentina real ---");
+        Sources.Source src = null;
+        for (Sources.Source s : Sources.ALL) {
+            if (s.id.equals("iptvorg_ar")) {
+                src = s;
+            }
+        }
+        List<M3u.Channel> l = Sources.unify(Sources.parse(src,
+                new String(Files.readAllBytes(new File(ar).toPath()), StandardCharsets.UTF_8)));
+        Epg.Wanted w = Epg.wanted(l);
+        long now = middleOf(Epg.parse(Epg.open(new FileInputStream(epg)), w, 0, Long.MAX_VALUE, null));
+        long t0 = System.currentTimeMillis();
+        Map<String, List<Epg.Prog>> g = Epg.parse(Epg.open(new FileInputStream(epg)), w, now - 4 * 3600000L,
+                now + 30 * 3600000L, null);
+        long ms = System.currentTimeMillis() - t0;
+        int withNow = 0;
+        int dups = 0;
+        for (M3u.Channel c : l) {
+            if (Epg.nowNext(g.get(Sources.keyOf(c)), now)[0] != null) {
+                withNow++;
+            }
+            dups += sameStart(g.get(Sources.keyOf(c)));
+        }
+        System.out.println("   " + l.size() + " canales argentinos en la lista, " + g.size() + " con guía, " + withNow
+                + " con 'ahora'; leída en " + ms + " ms");
+        String[] main = {"Telefe", "El Trece", "TN", "America TV", "TV Publica", "A24", "Canal 26", "El Nueve", "C5N", "LN+",
+            "Cronica TV", "NET TV", "Encuentro", "DeporTV", "TyC Sports", "Pakapaka"};
+        StringBuilder yes = new StringBuilder();
+        StringBuilder no = new StringBuilder();
+        StringBuilder absent = new StringBuilder();
+        for (String n : main) {
+            String k = Epg.looseName(n);
+            M3u.Channel found = null;
+            for (M3u.Channel c : l) {
+                if (Epg.looseName(c.name).equals(k)) {
+                    found = c;
+                    break;
+                }
+            }
+            StringBuilder to = found == null ? absent
+                    : Epg.nowNext(g.get(Sources.keyOf(found)), now)[0] != null ? yes : no;
+            to.append(to.length() > 0 ? ", " : "").append(n);
+        }
+        System.out.println("   con 'ahora': " + yes);
+        System.out.println("   sin guía:    " + no);
+        System.out.println("   no están en la lista: " + absent);
+        check(dups == 0, "ningún programa repetido (" + dups + ")");
+        check(ms < 20000, "se lee en menos de 20 s");
+    }
+
     static void realPluto() throws Exception {
         String epg = System.getProperty("real.plutoepg");
         String pl = System.getProperty("real.pluto");
@@ -153,7 +336,7 @@ public class EpgTest {
         }
         List<M3u.Channel> p = Sources.unify(Sources.parse(src,
                 new String(Files.readAllBytes(new File(pl).toPath()), StandardCharsets.UTF_8)));
-        long now = 1797350000000L; // dentro de las fechas de la guía bajada
+        long now = middleOf(Epg.parse(Epg.open(new FileInputStream(epg)), Epg.wanted(p), 0, Long.MAX_VALUE, null));
         long t0 = System.currentTimeMillis();
         Map<String, List<Epg.Prog>> g = Epg.parse(Epg.open(new FileInputStream(epg)), Epg.wanted(p),
                 now - 4 * 3600000L, now + 30 * 3600000L, null);

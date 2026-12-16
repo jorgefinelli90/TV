@@ -22,10 +22,17 @@ import java.util.zip.GZIPInputStream;
  */
 public final class Epg {
 
-    /** Guías que se bajan: id, nombre, dirección. Pluto solo si esa fuente está activada. */
+    /**
+     * Guías que se bajan: id, nombre, dirección. Pluto solo si esa fuente está activada.
+     * Se leen en este orden y la primera que trae un canal gana: por eso la guía argentina con los mismos
+     * identificadores que iptv-org va antes que epgshare01 (que queda de respaldo para lo que falte).
+     * El id es el nombre del archivo guardado (epg_[id].xml.gz): no cambiarlo.
+     */
     public static final String[][] SOURCES = {
         {"pluto", "Pluto TV", "https://raw.githubusercontent.com/matthuisman/i.mjh.nz/master/PlutoTV/all.xml.gz"},
-        {"ar", "Argentina", "https://epgshare01.online/epgshare01/epg_ripper_AR1.xml.gz"},
+        {"ar_iptv", "Argentina (epg-argentina)",
+            "https://raw.githubusercontent.com/norbeex34/epg-argentina/main/epg/guia.xml.gz"},
+        {"ar", "Argentina (epgshare01)", "https://epgshare01.online/epgshare01/epg_ripper_AR1.xml.gz"},
     };
 
     public static final class Prog {
@@ -44,6 +51,9 @@ public final class Epg {
 
     /** Qué canales de la lista se buscan en la guía: por tvg-id y, si no, por nombre. */
     public static final class Wanted {
+        /** tvg-id completo ("telefe.ar@sd"), para distinguir variantes del mismo canal (@SD, @South, @HD…). */
+        final Map<String, String> byExact = new HashMap<String, String>();
+        /** tvg-id sin la variante ("telefe.ar"). */
         final Map<String, String> byId = new HashMap<String, String>();
         final Map<String, String> byName = new HashMap<String, String>();
         final Set<String> ambiguous = new HashSet<String>();
@@ -69,13 +79,24 @@ public final class Epg {
         return (at >= 0 ? id.substring(0, at) : id).trim().toLowerCase(java.util.Locale.ROOT);
     }
 
-    /** Nombre comparable: sin calidad ni tildes, y sin "Argentina" / "Latam" al final o al principio. */
-    static String looseName(String name) {
+    /** "Telefe.ar@SD" => "telefe.ar@sd" (completo, para emparejar la variante exacta). */
+    static String exactId(String id) {
+        return id == null ? "" : id.trim().toLowerCase(java.util.Locale.ROOT);
+    }
+
+    /**
+     * Nombre comparable: sin calidad ni tildes, sin "Argentina" / "Latam" al final o al principio, y con
+     * "Televisión" como "TV" ("Televisión Pública" = "TV Pública").
+     */
+    public static String looseName(String name) {
         String k = Sources.nameKey(name);
         StringBuilder b = new StringBuilder(k.length());
         for (String w : k.split(" ")) {
             if (w.length() == 0 || w.equals("argentina") || w.equals("arg") || w.equals("latam")) {
                 continue;
+            }
+            if (w.equals("television")) {
+                w = "tv";
             }
             if (b.length() > 0) {
                 b.append(' ');
@@ -108,6 +129,10 @@ public final class Epg {
             vs.add(c);
             vs.addAll(c.alts);
             for (int j = 0; j < vs.size(); j++) {
+                String ex = exactId(vs.get(j).id);
+                if (ex.length() > 0 && !w.byExact.containsKey(ex)) {
+                    w.byExact.put(ex, key);
+                }
                 String id = normId(vs.get(j).id);
                 if (id.length() > 0 && !w.byId.containsKey(id)) {
                     w.byId.put(id, key);
@@ -120,12 +145,26 @@ public final class Epg {
         return w;
     }
 
+    /** Qué tan seguro es un emparejamiento: menor es mejor. */
+    static final int BY_EXACT_ID = 0;
+    static final int BY_ID = 1;
+    static final int BY_NAME = 2;
+
     /** Clave de canal de la lista para un canal de la guía, o null. */
     static String match(Wanted w, String epgId, List<String> names) {
-        String id = normId(epgId);
-        String k = w.byId.get(id);
+        Object[] r = matchRank(w, epgId, names);
+        return r == null ? null : (String) r[0];
+    }
+
+    /** {clave, rango (Integer)} o null. */
+    static Object[] matchRank(Wanted w, String epgId, List<String> names) {
+        String k = w.byExact.get(exactId(epgId));
         if (k != null) {
-            return k;
+            return new Object[] {k, BY_EXACT_ID};
+        }
+        k = w.byId.get(normId(epgId));
+        if (k != null) {
+            return new Object[] {k, BY_ID};
         }
         String country = M3u.countryOf(epgId);
         for (int i = 0; i < names.size(); i++) {
@@ -133,16 +172,19 @@ public final class Epg {
             if (ln.length() == 0) {
                 continue;
             }
-            if (country.length() > 0) { // la guía dice el país: solo un canal de ese país
+            if (country.length() > 0) { // la guía dice el país: solo un canal de ese país, o uno sin país conocido
                 k = w.byName.get(ln + "|" + country);
+                if (k == null) {
+                    k = w.byName.get(ln + "|");
+                }
                 if (k != null) {
-                    return k;
+                    return new Object[] {k, BY_NAME};
                 }
                 continue;
             }
             k = w.byName.get(ln + "|*");
             if (k != null) {
-                return k;
+                return new Object[] {k, BY_NAME};
             }
         }
         return null;
@@ -171,6 +213,10 @@ public final class Epg {
         Scanner sc = new Scanner(r);
         Map<String, List<String>> names = new HashMap<String, List<String>>();
         Map<String, String> resolved = new HashMap<String, String>();
+        // Varios canales de la guía pueden caer en el mismo canal de la lista (Telefe@SD y Telefe@HD, o el mismo
+        // canal por id y por nombre): cada canal de la lista toma los programas de uno solo, el más seguro.
+        Map<String, String> owner = new HashMap<String, String>();
+        Map<String, Integer> ownerRank = new HashMap<String, Integer>();
         Set<String> skipKeys = into == null ? new HashSet<String>() : new HashSet<String>(into.keySet());
 
         String chanId = null;
@@ -209,7 +255,24 @@ public final class Epg {
                             progKey = resolved.get(ch);
                         } else {
                             List<String> ns = names.get(ch);
-                            progKey = match(w, ch, ns == null ? Collections.<String>emptyList() : ns);
+                            Object[] m = matchRank(w, ch, ns == null ? Collections.<String>emptyList() : ns);
+                            progKey = m == null ? null : (String) m[0];
+                            if (progKey != null) {
+                                int rank = (Integer) m[1];
+                                String prev = owner.get(progKey);
+                                if (prev == null) {
+                                    owner.put(progKey, ch);
+                                    ownerRank.put(progKey, rank);
+                                } else if (rank < ownerRank.get(progKey)) {
+                                    // este es más seguro: reemplaza lo que había traído el otro
+                                    resolved.put(prev, null);
+                                    fresh.remove(progKey);
+                                    owner.put(progKey, ch);
+                                    ownerRank.put(progKey, rank);
+                                } else {
+                                    progKey = null;
+                                }
+                            }
                             resolved.put(ch, progKey);
                         }
                     }
