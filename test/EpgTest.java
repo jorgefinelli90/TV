@@ -46,6 +46,7 @@ public class EpgTest {
         realPluto();
         realArgentina();
         newsTest();
+        upcomingTest();
         System.out.println(fails == 0 ? "TODO OK" : fails + " fallas");
         System.exit(fails == 0 ? 0 : 1);
     }
@@ -397,5 +398,22 @@ public class EpgTest {
         List<M3u.Channel> ft = Tabs.build(Tabs.FOOTBALL, sp, none, none);
         check(ft.size() == 2 && ft.get(0).name.equals("TyC Sports"), "Fútbol: argentinos primero");
         check(Tabs.NAMES[Tabs.ALL].equals("Todo") && Tabs.ARGENTINA == 0, "los números de las pestañas guardadas no cambiaron");
+    }
+
+    /** Lo que muestra la hoja de programación: lo de ahora y lo que sigue, sin lo que terminó, hasta un máximo. */
+    static void upcomingTest() {
+        long h = 3600000L;
+        List<Epg.Prog> l = new java.util.ArrayList<Epg.Prog>();
+        for (int i = 0; i < 15; i++) {
+            l.add(new Epg.Prog(NOON + (i - 3) * h, NOON + (i - 2) * h, "P" + i, ""));
+        }
+        List<Epg.Prog> u = Epg.upcoming(l, NOON + h / 2, 10);
+        check(u.size() == 10, "próximos: corta en el máximo (" + u.size() + ")");
+        check(u.get(0).title.equals("P3"), "próximos: empieza por lo que está en el aire (" + u.get(0).title + ")");
+        check(u.get(1).title.equals("P4"), "próximos: después sigue en orden");
+        List<Epg.Prog> edge = Epg.upcoming(l, NOON + h, 10);
+        check(edge.get(0).title.equals("P4"), "próximos: lo que termina justo ahora ya no aparece");
+        check(Epg.upcoming(l, NOON + 20 * h, 10).isEmpty(), "próximos: si ya terminó todo, nada");
+        check(Epg.upcoming(null, NOON, 10).isEmpty(), "próximos: canal sin guía, lista vacía (no null)");
     }
 }

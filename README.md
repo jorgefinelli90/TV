@@ -296,6 +296,7 @@ Decisiones de diseño:
 
 | Versión | Cambios |
 |---|---|
+| **2.4** | **Mismo estilo en todas las ventanas**: elegir Chromecast/TV, escribir la IP, la programación del canal, el diagnóstico y los filtros de país y categoría ahora se abren como hoja (abajo en el celular, al centro en la TV), con el filtro elegido marcado y el programa en el aire destacado |
 | **2.3** | **Guía argentina nueva** ([epg-argentina](https://github.com/norbeex34/epg-argentina)): suma TN, A24, Canal 26, El Nueve, Net TV, Encuentro y DeporTV; epgshare01 queda de respaldo. Ya no se repiten programas cuando la guía trae varias variantes del mismo canal, y la TV Pública se reconoce aunque venga sin identificador |
 | **2.2** | Botón **Chromecast / TV** en la primera fila del menú |
 | **2.1** | Menú nuevo con íconos (hoja que sube en el celular), ajustes con interruptores, pestaña **⚽ Fútbol**, guía con pestañas redondeadas |

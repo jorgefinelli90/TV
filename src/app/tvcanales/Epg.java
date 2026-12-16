@@ -378,6 +378,21 @@ public final class Epg {
         return r;
     }
 
+    /** Lo que está en el aire y lo que sigue (hasta [max] programas), sin lo que ya terminó. Nunca null. */
+    public static List<Prog> upcoming(List<Prog> l, long now, int max) {
+        List<Prog> r = new ArrayList<Prog>();
+        if (l == null) {
+            return r;
+        }
+        for (int i = 0; i < l.size() && r.size() < max; i++) {
+            Prog p = l.get(i);
+            if (p.stop > now) {
+                r.add(p);
+            }
+        }
+        return r;
+    }
+
     /** "20261215135700 +0000" (o "-0300", o sin zona = UTC) => milisegundos. 0 si no se entiende. */
     static long parseTime(String s) {
         if (s == null || s.length() < 12) {
