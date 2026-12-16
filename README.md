@@ -85,7 +85,9 @@ La app aparece en el inicio del Android TV con su banner.
 
 ### Actualizar
 
-Instalá el APK nuevo **encima** del anterior: se conservan favoritos, recientes y ajustes.
+Desde la 2.6, **la app avisa sola** cuando hay una versión nueva en GitHub: se fija al abrir (cada 12 horas como mucho), avisa **una sola vez por versión** y, si decís *Actualizar*, baja el APK y abre el instalador de Android para que confirmes. Con datos móviles no baja nada sin preguntarte. La primera vez, Android pide permiso para que TV Canales instale actualizaciones (*Permitir de esta fuente*). También podés buscar a mano en *Ajustes → Buscar actualización*.
+
+A mano: instalá el APK nuevo **encima** del anterior: se conservan favoritos, recientes y ajustes.
 Si Android dice que *el paquete entra en conflicto con uno existente*, es porque ese APK se firmó con otra llave. En ese caso, desinstalá la versión vieja primero.
 
 ### Permisos que usa
@@ -95,6 +97,7 @@ Si Android dice que *el paquete entra en conflicto con uno existente*, es porque
 | Internet / estado de red | Bajar las listas, la guía y los videos; no gastar datos móviles de más |
 | Wi-Fi / multicast | Encontrar Chromecasts y TVs en tu red |
 | Servicio en primer plano, wake lock, notificaciones | Que la transmisión a la TV siga con la pantalla del celular apagada, con su notificación para cortarla |
+| Instalar paquetes | Abrir el instalador de Android con la versión nueva bajada de este repo. Siempre confirmás vos |
 
 No pide cuenta, no tiene publicidad propia y no manda datos a ningún servidor propio.
 
@@ -131,7 +134,7 @@ No pide cuenta, no tiene publicidad propia y no manda datos a ningún servidor p
 
 - **Mirar:** 🔍 Guía · 📡 Chromecast / TV · ⭐ Favorito · 📅 Programa · ↩️ Anterior · 🖼️ Flotante · ⏰ Apagado.
 - **Canales:** ➕ Fuentes de canales · 🔄 Actualizar lista · ⚙️ Ajustes · 📊 Estado y diagnóstico.
-- **Ajustes:** ocultar canales sin señal · volver a probarlos · al abrir, seguir con el último canal · precargar el canal siguiente (prendido de fábrica) · ventana flotante al salir de la app.
+- **Ajustes:** ocultar canales sin señal · volver a probarlos · al abrir, seguir con el último canal · precargar el canal siguiente (prendido de fábrica) · buscar actualización · ventana flotante al salir de la app.
 
 ---
 
@@ -211,7 +214,23 @@ sudo apt-get install -y openjdk-21-jdk-headless aapt apksigner zipalign \
 ./build.sh                 # => build/tvcanales.apk
 ```
 
-Para publicar una versión nueva: subí `versionCode` y `versionName` en `AndroidManifest.xml`, armá el APK, copialo a `apk/tvcanales.apk` y agregá una fila al historial de versiones.
+### Publicar una versión
+
+1. Subí `versionCode` y `versionName` en `AndroidManifest.xml` y agregá una fila al historial de versiones.
+2. Armá el APK **con tu llave** (`TVCANALES_KEYSTORE=/ruta/a/la/llave ./build.sh`) y copialo a `apk/tvcanales.apk`.
+3. Actualizá `apk/version.json` con el mismo número y nombre, y las novedades (un texto o una lista):
+
+   ```json
+   {
+     "versionCode": 17,
+     "versionName": "2.6",
+     "novedades": ["La app avisa cuando hay versión nueva y se actualiza sola"]
+   }
+   ```
+
+4. Subí el APK y `version.json` **en el mismo commit**. Las apps instaladas lo ven en las horas siguientes.
+
+`version.json` nunca tiene que anunciar un número más nuevo que el APK de `apk/`: la app compara el APK bajado con el número anunciado y, si no coinciden, no lo instala (las pruebas también lo revisan contra `AndroidManifest.xml`).
 
 El script compila el Java, lo pasa a `classes.dex`, empaqueta recursos y manifiesto, agrega `supportsPictureInPicture` al manifiesto ya compilado (con `tools/patch_manifest.py`) y alinea y firma el APK.
 
@@ -281,6 +300,10 @@ src/app/tvcanales/
   StreamProxy.java       proxy local para la TV: reescribe HLS y arma flujo MPEG-TS continuo
   CastService.java       servicio en primer plano mientras se transmite
   MiniJson.java          JSON mínimo
+  Filters.java           opciones de los filtros de país y categoría de la guía
+  Preload.java           cuándo se precarga el canal siguiente y cuál
+  Update.java            actualización desde GitHub: lee apk/version.json y decide cuándo avisar
+  ApkProvider.java       le pasa al instalador de Android el APK bajado (solo ese archivo, solo lectura)
 test/                    pruebas en la JVM
 ```
 
@@ -296,6 +319,7 @@ Decisiones de diseño:
 
 | Versión | Cambios |
 |---|---|
+| **2.6** | **Se actualiza desde GitHub**: avisa una vez por versión cuando hay una nueva en `apk/version.json`, la baja (con datos móviles pregunta antes) y abre el instalador de Android. *Ajustes → Buscar actualización* para buscar a mano |
 | **2.5** | Interruptor **Precargar el canal siguiente** en Ajustes (prendido de fábrica). Apagado, la app no prepara el canal de al lado y el diagnóstico lo muestra |
 | **2.4** | **Mismo estilo en todas las ventanas**: elegir Chromecast/TV, escribir la IP, la programación del canal, el diagnóstico y los filtros de país y categoría ahora se abren como hoja (abajo en el celular, al centro en la TV), con el filtro elegido marcado y el programa en el aire destacado |
 | **2.3** | **Guía argentina nueva** ([epg-argentina](https://github.com/norbeex34/epg-argentina)): suma TN, A24, Canal 26, El Nueve, Net TV, Encuentro y DeporTV; epgshare01 queda de respaldo. Ya no se repiten programas cuando la guía trae varias variantes del mismo canal, y la TV Pública se reconoce aunque venga sin identificador |
