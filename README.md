@@ -4,7 +4,7 @@ App de Android, liviana (≈130 KB), para **mirar canales de TV en vivo gratuito
 
 Abrís la app y empieza a reproducir. Deslizás (o usás ▲ ▼ del control) para cambiar de canal. Nada más… y si querés más, tiene guía, favoritos, guía de programación, Chromecast y ventana flotante.
 
-> **Descargar:** [última versión (APK)](https://github.com/jorgefinelli90/TV/releases/latest/download/tvcanales.apk) · [todas las versiones](https://github.com/jorgefinelli90/TV/releases)
+> **📥 Descargar:** [tvcanales.apk (versión 2.2)](https://github.com/jorgefinelli90/TV/raw/main/apk/tvcanales.apk) · también está en la carpeta [`apk/`](apk/)
 
 ---
 
@@ -55,7 +55,7 @@ Abrís la app y empieza a reproducir. Deslizás (o usás ▲ ▼ del control) pa
 
 ### En el celular
 
-1. Bajá el [APK](https://github.com/jorgefinelli90/TV/releases/latest/download/tvcanales.apk) desde el celular.
+1. Bajá el [APK](https://github.com/jorgefinelli90/TV/raw/main/apk/tvcanales.apk) desde el celular.
 2. Abrilo. Android te va a pedir permiso para *instalar apps de fuentes desconocidas* para el navegador o el administrador de archivos: aceptá.
 3. Listo: aparece como **TV Canales**.
 
@@ -75,7 +75,11 @@ Abrís la app y empieza a reproducir. Deslizás (o usás ▲ ▼ del control) pa
 
    Si pregunta en la TV *¿Permitir la depuración?*, aceptá.
 
-**Opción B: sin PC.** Instalá *Downloader* (de AFTVnews) desde la tienda del stick, poné el enlace del APK y seguí los pasos.
+**Opción B: sin PC.** Instalá *Downloader* (de AFTVnews) desde la tienda del stick, escribí este enlace y seguí los pasos:
+
+```
+https://github.com/jorgefinelli90/TV/raw/main/apk/tvcanales.apk
+```
 
 La app aparece en el inicio del Android TV con su banner.
 
@@ -203,6 +207,8 @@ sudo apt-get install -y openjdk-21-jdk-headless aapt apksigner zipalign \
 ```bash
 ./build.sh                 # => build/tvcanales.apk
 ```
+
+Para publicar una versión nueva: subí `versionCode` y `versionName` en `AndroidManifest.xml`, armá el APK, copialo a `apk/tvcanales.apk` y agregá una fila al historial de versiones.
 
 El script compila el Java, lo pasa a `classes.dex`, empaqueta recursos y manifiesto, agrega `supportsPictureInPicture` al manifiesto ya compilado (con `tools/patch_manifest.py`) y alinea y firma el APK.
 
