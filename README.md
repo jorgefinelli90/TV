@@ -1,0 +1,302 @@
+# 📺 TV Canales
+
+App de Android, liviana (≈130 KB), para **mirar canales de TV en vivo gratuitos**: canales argentinos, fútbol, noticias, documentales y películas. Funciona en el **celular** (con gestos) y en **Android TV / TV stick** (con el control remoto).
+
+Abrís la app y empieza a reproducir. Deslizás (o usás ▲ ▼ del control) para cambiar de canal. Nada más… y si querés más, tiene guía, favoritos, guía de programación, Chromecast y ventana flotante.
+
+> **Descargar:** [última versión (APK)](https://github.com/jorgefinelli90/TV/releases/latest/download/tvcanales.apk) · [todas las versiones](https://github.com/jorgefinelli90/TV/releases)
+
+---
+
+## Índice
+
+- [Qué hace](#qué-hace)
+- [Instalación](#instalación)
+- [Cómo se usa](#cómo-se-usa)
+- [De dónde salen los canales](#de-dónde-salen-los-canales)
+- [Guía de programación](#guía-de-programación)
+- [Transmitir a Chromecast o a la TV](#transmitir-a-chromecast-o-a-la-tv)
+- [Problemas comunes](#problemas-comunes)
+- [Compilar desde el código](#compilar-desde-el-código)
+- [Cómo está hecha](#cómo-está-hecha)
+- [Historial de versiones](#historial-de-versiones)
+- [Créditos y aviso legal](#créditos-y-aviso-legal)
+
+---
+
+## Qué hace
+
+**Mirar**
+- Arranca reproduciendo sola: en el último canal que viste o, si se elige así, en el primero (**El Trece**).
+- Orden de los primeros canales: El Trece (1080p) · ESPN Premium · Telefe Buenos Aires · y después una lista de canales argentinos elegida a mano, seguida del resto.
+- **Verifica cada canal** antes de mostrarlo. Si no anda, prueba **otra señal del mismo canal** y, si ninguna funciona, pasa solo al siguiente.
+- **Cambio de canal casi instantáneo:** con Wi-Fi, mientras mirás un canal, deja preparado el siguiente en la dirección en que venías cambiando.
+- **Ficha del canal** al cambiar: logo, número, país, categoría, de qué lista viene, calidad real del video y, si hay guía, *Ahora / Después*.
+
+**Encontrar**
+- **Guía** con grilla de logos y pestañas: 🇦🇷 Argentina · ⚽ Fútbol · 📰 Noticias · 🌍 Documentales · 🎬 Películas · ⭐ Favoritos · 🕘 Recientes · 📺 Todo.
+- En Fútbol, Noticias, Documentales y Películas aparecen **primero los canales argentinos**.
+- Búsqueda por nombre y filtros por **país** y **categoría**.
+- **Canales repetidos unificados:** si un canal viene de varias listas o en varias calidades, aparece una sola vez y las otras direcciones quedan de respaldo.
+- **Canales caídos ocultos**, o grises al final de la guía si así se elige.
+
+**Comodidades**
+- ⭐ Favoritos (mantener apretado un canal en la guía) y 🕘 Recientes (los últimos 40).
+- ↩️ **Volver al canal anterior:** doble toque en el celular o tecla *LAST* del control.
+- **Números del control remoto** para ir directo a un canal de la pestaña.
+- ⏰ **Temporizador de apagado:** 15 min a 2 h; avisa un minuto antes.
+- 🖼️ **Ventana flotante (Picture-in-Picture)**, con botones de canal anterior y siguiente. Puede activarse sola al salir de la app.
+- 📡 **Chromecast y TVs con DLNA** (Samsung, LG, Philips, Sony…). El cambio de canal y el volumen se manejan desde el celular.
+- 📊 **Estado y diagnóstico:** muestra qué listas cargaron, cuántos canales andan, si la guía se bajó y los últimos errores. Se puede **compartir** como texto.
+
+---
+
+## Instalación
+
+### En el celular
+
+1. Bajá el [APK](https://github.com/jorgefinelli90/TV/releases/latest/download/tvcanales.apk) desde el celular.
+2. Abrilo. Android te va a pedir permiso para *instalar apps de fuentes desconocidas* para el navegador o el administrador de archivos: aceptá.
+3. Listo: aparece como **TV Canales**.
+
+### En un Android TV / TV stick
+
+**Opción A: desde la PC, con `adb`** (recomendada)
+
+1. En el stick: *Ajustes → Preferencias del dispositivo → Información →* hacé clic 7 veces en *Compilación* para habilitar las opciones de desarrollador.
+2. En *Opciones de desarrollador*, activá **Depuración por ADB** (y *Depuración por red*, si aparece).
+3. Buscá la IP del stick en *Ajustes → Red*.
+4. En la PC, con las [platform-tools de Android](https://developer.android.com/tools/releases/platform-tools):
+
+   ```bash
+   adb connect 192.168.0.XX:5555
+   adb install -r tvcanales.apk
+   ```
+
+   Si pregunta en la TV *¿Permitir la depuración?*, aceptá.
+
+**Opción B: sin PC.** Instalá *Downloader* (de AFTVnews) desde la tienda del stick, poné el enlace del APK y seguí los pasos.
+
+La app aparece en el inicio del Android TV con su banner.
+
+### Actualizar
+
+Instalá el APK nuevo **encima** del anterior: se conservan favoritos, recientes y ajustes.
+Si Android dice que *el paquete entra en conflicto con uno existente*, es porque ese APK se firmó con otra llave. En ese caso, desinstalá la versión vieja primero.
+
+### Permisos que usa
+
+| Permiso | Para qué |
+|---|---|
+| Internet / estado de red | Bajar las listas, la guía y los videos; no gastar datos móviles de más |
+| Wi-Fi / multicast | Encontrar Chromecasts y TVs en tu red |
+| Servicio en primer plano, wake lock, notificaciones | Que la transmisión a la TV siga con la pantalla del celular apagada, con su notificación para cortarla |
+
+No pide cuenta, no tiene publicidad propia y no manda datos a ningún servidor propio.
+
+---
+
+## Cómo se usa
+
+### En el celular
+
+| Gesto | Qué hace |
+|---|---|
+| Deslizar ← → | Canal siguiente / anterior (dentro de la pestaña elegida) |
+| Tocar el video | Muestra la ficha del canal |
+| Tocar la ficha | Programación del canal |
+| **Doble toque** | Vuelve al canal anterior |
+| 🔍 (arriba a la derecha) | Guía: pestañas, búsqueda y filtros |
+| ☰ (arriba a la izquierda) | Menú |
+| Teclas de volumen | Volumen (del celular o de la TV si estás transmitiendo) |
+
+### Con el control remoto
+
+| Tecla | Qué hace |
+|---|---|
+| ▲ ▼ / CH+ CH− | Cambiar de canal |
+| ◀ ▶ | Bajar / subir el volumen |
+| Números | Ir al canal con ese número en la pestaña |
+| OK | Ficha del canal (**OK dos veces** abre el menú) |
+| MENU | Menú |
+| INFO | Programación del canal |
+| GUIDE / SEARCH | Guía de canales |
+| LAST | Canal anterior |
+
+### El menú
+
+- **Mirar:** 🔍 Guía · 📡 Chromecast / TV · ⭐ Favorito · 📅 Programa · ↩️ Anterior · 🖼️ Flotante · ⏰ Apagado.
+- **Canales:** ➕ Fuentes de canales · 🔄 Actualizar lista · ⚙️ Ajustes · 📊 Estado y diagnóstico.
+- **Ajustes:** ocultar canales sin señal · volver a probarlos · al abrir, seguir con el último canal · ventana flotante al salir de la app.
+
+---
+
+## De dónde salen los canales
+
+Todo se baja de internet al abrir la app: **no hay canales dentro del APK**. Las listas extra se guardan 12 horas, así que funcionan aunque una fuente no conteste.
+
+| Lista | Qué trae | Se puede apagar |
+|---|---|---|
+| [iptv-org · español](https://iptv-org.github.io/iptv/languages/spa.m3u) | Lista principal: canales en castellano | No |
+| [iptv-org · Argentina](https://github.com/iptv-org/iptv/blob/master/streams/ar.m3u) | Todas las señales argentinas | Sí |
+| [Pluto TV Argentina](https://github.com/BuddyChewChew/pluto) | ≈200 canales: películas, documentales, series, novelas | Sí |
+| [Catálogo IPTV4FREE](https://github.com/searadacunha/IPTV4FREE) | ≈900 canales verificados (Portugal, Francia, deportes, cine…) | Sí |
+| [M3UPT](https://m3upt.com/iptv) | Portugal y más | Sí |
+| [Free-TV](https://github.com/Free-TV/IPTV) | ≈1.800 canales abiertos del mundo | Sí |
+| [iptv-org · completa](https://iptv-org.github.io/iptv/index.m3u) | Todos los idiomas | Sí |
+
+- Se descarta lo que el reproductor del celular no puede abrir: enlaces de **YouTube**, **DASH (.mpd)** y películas a pedido (VOD).
+- Para saber qué canales andan se combinan dos cosas: la verificación propia de la app y el [chequeo diario de IPTV4FREE](https://github.com/searadacunha/IPTV4FREE/tree/health).
+- Muchos canales son **gratuitos con publicidad** (Pluto TV) o señales que los propios canales publican. Algunos pueden estar **bloqueados por país** o caerse sin aviso: la app los saltea sola.
+
+---
+
+## Guía de programación
+
+- **Pluto TV:** guía de [i.mjh.nz](https://github.com/matthuisman/i.mjh.nz) (≈7,6 MB comprimida). Cubre todos los canales de Pluto Argentina.
+- **Canales argentinos:** [epgshare01](https://epgshare01.online/epgshare01/) (`epg_ripper_AR1`).
+- Se baja cada 12 horas en segundo plano. Con datos móviles no se vuelve a bajar salvo que sea muy vieja.
+- Los canales se emparejan con la guía por su identificador y, si no coincide, por el nombre, sin cruzar países.
+- Se ve en la ficha del canal (*Ahora · quedan X min / Después*), en la grilla y en **Programación** (tocando la ficha, tecla INFO o menú).
+
+---
+
+## Transmitir a Chromecast o a la TV
+
+Menú → **📡 Chromecast / TV**. Busca en tu Wi-Fi:
+
+- **Chromecast** y TVs con Google Cast (protocolo propio de Cast, sin librerías de Google).
+- **TVs con DLNA / UPnP** (Samsung, LG, Philips, Sony…), aunque no tengan Chromecast. Primero se les manda un flujo de video continuo y, si no lo aceptan, HLS.
+
+El celular hace de intermediario (*proxy*) para que la TV pueda abrir canales que exigen datos especiales en el pedido. Por eso el celular tiene que quedar **en la misma red Wi-Fi**. La transmisión sigue con la pantalla apagada, y se corta desde la notificación o desde el menú.
+
+Si un Chromecast no aparece, se puede escribir su IP a mano (puerto 8009).
+
+---
+
+## Problemas comunes
+
+| Problema | Qué probar |
+|---|---|
+| Un canal no carga | La app prueba sus otras señales y pasa sola al siguiente. Si un canal que querés aparece "sin señal", entrá a *Ajustes → Volver a probar los canales sin señal* |
+| No aparece la TV o el Chromecast | Mismo Wi-Fi, TV prendida (no en espera) y sin "aislamiento de clientes" en el router. En la TV, activá DLNA o "compartir contenido". Para Chromecast, probá con la IP |
+| La guía no muestra "Ahora" | *Estado y diagnóstico* dice si se bajó y cuántos canales cubre. *Actualizar lista* la vuelve a bajar |
+| No se instala encima de la versión anterior | El APK nuevo se firmó con otra llave: desinstalá la vieja primero |
+| Algo raro | **Menú → 📊 Estado y diagnóstico → Compartir**, y mandá el texto |
+
+---
+
+## Compilar desde el código
+
+La app se arma **sin Gradle ni Android Studio**, con las herramientas de Android que vienen en Ubuntu/Debian. Es Java 8 sin librerías externas.
+
+### Requisitos (Ubuntu / Debian)
+
+```bash
+sudo apt-get update
+sudo apt-get install -y openjdk-21-jdk-headless aapt apksigner zipalign \
+    dalvik-exchange android-sdk-platform-23 python3
+```
+
+### Armar el APK
+
+```bash
+./build.sh                 # => build/tvcanales.apk
+```
+
+El script compila el Java, lo pasa a `classes.dex`, empaqueta recursos y manifiesto, agrega `supportsPictureInPicture` al manifiesto ya compilado (con `tools/patch_manifest.py`) y alinea y firma el APK.
+
+### La llave de firma
+
+Android solo instala una actualización encima de otra si las dos están firmadas con **la misma llave**. Por seguridad, la llave **no está en el repositorio** (ver `.gitignore`).
+
+- Guardala fuera del repo e indicá dónde está:
+
+  ```bash
+  TVCANALES_KEYSTORE=/ruta/segura/debug.keystore ./build.sh
+  ```
+
+- O copiala como `debug.keystore` en la carpeta del proyecto (git la ignora).
+- Si no hay llave, `build.sh` crea una nueva y avisa. Los APK firmados con esa llave no se instalan encima de los anteriores.
+
+### Pruebas
+
+```bash
+./build.sh test
+```
+
+Corren en la JVM, sin celular. Cubren el lector de listas M3U, el orden de canales, la verificación de canales, el protocolo Cast con un Chromecast simulado, DLNA con una TV simulada, el relé de video, las fuentes, la unificación de duplicados, las pestañas, la guía de programación y el chequeo de IPTV4FREE.
+
+Para sumar pruebas con datos reales, pasá rutas a archivos bajados:
+
+```bash
+REAL_CATALOG=catalog.json REAL_FREETV=playlist.m3u8 REAL_PLUTO=pluto_ar.m3u \
+REAL_PLUTOEPG=all.xml.gz REAL_HEALTH=health.json ./build.sh test
+```
+
+---
+
+## Cómo está hecha
+
+```
+AndroidManifest.xml      manifiesto (minSdk 21, targetSdk 33, celular + Android TV)
+build.sh                 armado y pruebas, sin Gradle
+res/drawable/            íconos y banner (los genera tools/make_icons.py)
+tools/
+  make_icons.py          dibuja íconos, banner y los íconos de la ventana flotante
+  patch_manifest.py      agrega supportsPictureInPicture al manifiesto binario
+src/app/tvcanales/
+  MainActivity.java      pantalla, reproductor, gestos, control remoto, guía, menú, ficha, ventana flotante
+  M3u.java               lector de listas M3U (#EXTINF, tvg-id, logo, categoría, cabeceras)
+  ChannelOrder.java      orden de la lista principal (El Trece, ESPN Premium, Telefe BA, lista elegida…)
+  Sources.java           fuentes extra, unión y unificación de canales repetidos
+  Tabs.java              pestañas: Argentina, Fútbol, Noticias, Documentales, Películas…
+  Labels.java            nombres de países y categorías en castellano
+  StreamProbe.java       verificación de canales (memoria de vivos y caídos)
+  RemoteHealth.java      chequeo diario de IPTV4FREE
+  Epg.java               lector XMLTV propio, liviano y en una sola pasada
+  LogoLoader.java        logos con caché en memoria y en disco
+  CastClient.java        protocolo Google Cast (CASTV2) sin librerías
+  CastDiscovery.java     búsqueda de Chromecasts (mDNS) y de TVs (SSDP)
+  SsdpDiscovery.java     búsqueda UPnP / DLNA
+  DlnaClient.java        control de TVs DLNA (AVTransport, RenderingControl)
+  CastController.java    conexión, formato y volumen para Chromecast y DLNA
+  StreamProxy.java       proxy local para la TV: reescribe HLS y arma flujo MPEG-TS continuo
+  CastService.java       servicio en primer plano mientras se transmite
+  MiniJson.java          JSON mínimo
+test/                    pruebas en la JVM
+```
+
+Decisiones de diseño:
+
+- **Sin dependencias:** usa el reproductor del sistema (`MediaPlayer`), Java 8 sin lambdas y nada de Gradle, para que el APK sea mínimo y arranque rápido incluso en sticks viejos.
+- **Todo en segundo plano:** listas, guía, logos y verificaciones corren en hilos propios. La pantalla siempre responde.
+- **Se cuida el consumo:** la precarga y la descarga de la guía se frenan con datos móviles.
+
+---
+
+## Historial de versiones
+
+| Versión | Cambios |
+|---|---|
+| **2.2** | Botón **Chromecast / TV** en la primera fila del menú |
+| **2.1** | Menú nuevo con íconos (hoja que sube en el celular), ajustes con interruptores, pestaña **⚽ Fútbol**, guía con pestañas redondeadas |
+| **2.0** | **Estado y diagnóstico** compartible, canales caídos ocultos o al final, **volver al canal anterior**, **temporizador de apagado**, seguir con el último canal al abrir |
+| **1.9** | **Guía de programación** (Ahora / Después), pestaña **Noticias**, canales argentinos primero en cada pestaña |
+| **1.8** | **Pestañas** y grilla con **logos**, **Pluto TV Argentina**, canales repetidos unificados con señales de respaldo, **favoritos**, **recientes**, números del control, **precarga** del canal siguiente |
+| **1.7** | Fuentes del repo **IPTV4FREE**, M3UPT, Free-TV e iptv-org completa |
+| **1.6** | Transmisión a **TVs con DLNA** (no solo Chromecast) |
+| **1.5** | El Trece primero, filtros por **país** y **categoría** |
+| **1.4** | Menú, **Chromecast**, **ventana flotante** |
+| **1.3** | ESPN Premium corregido (sacada la versión solo audio) |
+| **1.2** | Versión para celular: gestos, búsqueda, verificación de canales con salto automático |
+| **1.0 – 1.1** | Primera versión: abre y reproduce, cambio de canal y volumen con el control; orden de canales elegido |
+
+---
+
+## Créditos y aviso legal
+
+- Listas: [iptv-org](https://github.com/iptv-org/iptv), [Free-TV/IPTV](https://github.com/Free-TV/IPTV), [IPTV4FREE](https://github.com/searadacunha/IPTV4FREE), [M3UPT](https://m3upt.com), [BuddyChewChew/pluto](https://github.com/BuddyChewChew/pluto).
+- Guías: [i.mjh.nz (Matt Huisman)](https://github.com/matthuisman/i.mjh.nz), [epgshare01](https://epgshare01.online).
+
+**TV Canales no aloja ni retransmite contenido propio.** Solo reproduce direcciones públicas que figuran en listas de terceros, tal como lo haría cualquier reproductor (VLC, Kodi…). Los canales, marcas y logos pertenecen a sus dueños. Si alguna señal no debería estar disponible, el reclamo corresponde a la lista de origen. Usala respetando las leyes de tu país.

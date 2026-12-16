@@ -1,0 +1,4046 @@
+package app.tvcanales;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.app.PendingIntent;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.DialogInterface;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.content.res.Configuration;
+import android.graphics.Color;
+import android.graphics.Rect;
+import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Icon;
+import android.media.AudioAttributes;
+import android.media.AudioManager;
+import android.media.MediaPlayer;
+import android.net.ConnectivityManager;
+import android.net.NetworkInfo;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.Editable;
+import android.text.InputType;
+import android.text.TextWatcher;
+import android.view.GestureDetector;
+import android.view.Gravity;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
+import android.view.SurfaceHolder;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.WindowManager;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.AdapterView;
+import android.widget.GridView;
+import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
+import android.widget.ArrayAdapter;
+import android.widget.BaseAdapter;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.Reader;
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Method;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * TV en vivo para celular y para TV box.
+ *
+ *  Celular:  deslizar a izquierda / derecha = cambiar de canal, lupa = buscar, tocar = ver el nombre.
+ *  Control remoto:  arriba / abajo (o CH+ / CH-) = canal, izquierda / derecha = volumen,
+ *                   OK = nombre (y OK otra vez = menú).
+ *  Menú (☰ arriba a la izquierda): buscar, ventana flotante, transmitir a Chromecast, actualizar lista.
+ *
+ *  Antes de reproducir cada canal se verifica por HTTP que de verdad transmita (ver StreamProbe);
+ *  si no anda, salta solo al siguiente. Los canales vecinos se verifican por adelantado
+ *  para que cambiar de canal sea casi instantáneo.
+ */
+public class MainActivity extends Activity implements SurfaceHolder.Callback {
+
+    // ===================== CONFIGURACIÓN =====================
+    /** Lista de canales (formato M3U). Se puede cambiar por cualquier otra lista de iptv-org. */
+    private static final String PLAYLIST_URL = "https://iptv-org.github.io/iptv/languages/spa.m3u";
+
+    /** Tiempo máximo para que el reproductor prepare un canal ya verificado. */
+    private static final long PREPARE_TIMEOUT_MS = 8000;
+    /** Tiempo máximo desde que se prepara hasta que aparece la primera imagen. */
+    private static final long RENDER_TIMEOUT_MS = 6000;
+    /** Tiempo máximo cortado por falta de buffer (sin que el video avance) antes de reconectar. */
+    private static final long BUFFER_TIMEOUT_MS = 12000;
+    /** Presupuesto total para verificar un canal por HTTP. */
+    private static final int PROBE_BUDGET_MS = 8000;
+    /** Cuántos canales seguidos pueden estar caídos antes de frenar y avisar. */
+    private static final int MAX_SKIPS = 40;
+    /** Canales que se verifican por adelantado en cada dirección. */
+    private static final int PREFETCH_AHEAD = 4;
+    private static final int PREFETCH_BEHIND = 2;
+    /** Si el reproductor falla tantas veces seguidas, deja de marcar canales como caídos (puede ser el equipo). */
+    private static final int MAX_PLAYER_FAILS_TO_BLAME_CHANNEL = 8;
+    /** Cuántos de los canales "elegidos" (los primeros) se verifican en segundo plano al abrir. */
+    private static final int SCAN_FIRST = 60;
+    /** Cuánto queda visible el cartel con el nombre del canal. */
+    private static final long OSD_MS = 3500;
+    /** Tiempo máximo para que el Chromecast empiece a mostrar un canal. */
+    private static final long CAST_LOAD_TIMEOUT_MS = 20000;
+    /** Canales seguidos que puede rechazar el Chromecast antes de frenar y avisar. */
+    private static final int MAX_CAST_FAILS = 3;
+    private static final String ACTION_PIP_PREV = "app.tvcanales.PIP_PREV";
+    private static final String ACTION_PIP_NEXT = "app.tvcanales.PIP_NEXT";
+    // =========================================================
+
+    private final Handler handler = new Handler(Looper.getMainLooper());
+
+    private StreamProbe probe;
+    private AudioManager audio;
+    private boolean isTv;
+
+    private FrameLayout root;
+    private AspectSurface surface;
+    private ProgressBar spinner;
+    private TextView osd;
+    private TextView status;
+    private SearchIconView searchIcon;
+    private MenuIconView menuIcon;
+    private LinearLayout castPanel;
+    private TextView castTitle;
+    private TextView castSub;
+    private LinearLayout searchPanel;
+    private EditText searchBox;
+    private TextView countryChip;
+    private TextView categoryChip;
+    /** Filtro de país (código, ej. "ar"; "" = sin país) y de categoría (ej. "News"; "" = sin categoría). null = todos. */
+    private String filterCountry;
+    private String filterCategory;
+    private GuideAdapter adapter;
+    private GridView grid;
+    private TextView guideEmpty;
+    private TextView[] tabViews;
+    /** Pestaña que se muestra en la guía y sus canales (antes de buscar / filtrar). */
+    private int guideTab;
+    private List<M3u.Channel> guideList = new ArrayList<M3u.Channel>();
+    private String[] guideNorm = new String[0];
+    private LogoLoader logos;
+    private GestureDetector gestures;
+    private boolean gestureAllowed;
+
+    /** Los canales de la pestaña activa: el cambio de canal recorre solo estos. */
+    private List<M3u.Channel> channels = new ArrayList<M3u.Channel>();
+    /** Todos los canales (lista principal + fuentes extra), con los repetidos unificados. */
+    private List<M3u.Channel> allChannels = new ArrayList<M3u.Channel>();
+    private int activeTab = Tabs.ALL;
+    private List<String> favorites = new ArrayList<String>();
+    private List<String> recents = new ArrayList<String>();
+    private static final int MAX_RECENTS = 40;
+    /** Dirección (la principal o una alternativa) del canal actual que se está usando. */
+    private M3u.Channel playing;
+    private M3u.Channel playingFor;
+    private int variantIdx;
+    private final StringBuilder digits = new StringBuilder();
+
+    // canal anterior, reanudar, temporizador, diagnóstico
+    private String lastRenderedKey;
+    private String prevKey;
+    private boolean waitingResume;
+    private long sleepAt;
+    private boolean sleepWarned;
+    private final java.util.ArrayDeque<String> diag = new java.util.ArrayDeque<String>();
+    private final Map<String, String> srcStatus = new ConcurrentHashMap<String, String>();
+    private volatile String baseStatus = "todavía no se cargó";
+    private volatile String epgStatus = "todavía no se cargó";
+    private volatile String healthStatus = "todavía no se cargó";
+    private volatile java.util.Set<String> remoteDead = new java.util.HashSet<String>();
+    private volatile String lastPlayerError = "";
+    /** La lista principal (español de iptv-org, ya ordenada) y lo que se le suma de las otras fuentes. */
+    private List<M3u.Channel> baseChannels = new ArrayList<M3u.Channel>();
+    private final Map<String, List<M3u.Channel>> extraParsed = new ConcurrentHashMap<String, List<M3u.Channel>>();
+    private int extrasGen;
+    private boolean announceExtras;
+    private static final long EXTRA_MAX_AGE_MS = 12L * 3600 * 1000;
+
+    private int current = 0;
+    private int direction = 1;
+    private int token = 0;
+    private int skipChain = 0;
+    private int reconnects = 0;
+    private int playerFailStreak = 0;
+    private int bufferStartPos = 0;
+
+    private boolean loading;
+    private boolean resumed;
+    private boolean surfaceReady;
+    private boolean started;
+    private boolean rendered;
+    private boolean triedOriginal;
+    private boolean statusRetry;
+    private boolean searchOpen;
+    private boolean hintShown;
+    private boolean menuOpen;
+
+    // ventana flotante (picture-in-picture)
+    private boolean inPip;
+    private boolean pipRequested;
+    private int videoW;
+    private int videoH;
+    private SharedPreferences prefs;
+    private BroadcastReceiver pipReceiver;
+
+    // Chromecast
+    private final CastController cast = CastController.shared();
+    private boolean casting;
+    private String castLoadedUrl;
+    private int castFailStreak;
+    private CastDiscovery discovery;
+    private AlertDialog castDialog;
+
+    private MediaPlayer mp;
+    private String curPlayUrl;
+
+    // precarga del canal siguiente: un segundo reproductor ya preparado, sin imagen ni sonido
+    private MediaPlayer pre;
+    private M3u.Channel preFor;
+    private M3u.Channel preVariant;
+    private String preUrl;
+    private boolean preReady;
+    private int preW;
+    private int preH;
+    private int preTries;
+    private static final long PRELOAD_DELAY_MS = 4000;
+    private static final long PRELOAD_MAX_AGE_MS = 120000;
+
+    private LinearLayout osdCard;
+    private ImageView osdLogo;
+    private TextView osdInfo;
+    private TextView osdNow;
+
+    // guía de programación (clave de canal => programas de las próximas horas)
+    private volatile Map<String, List<Epg.Prog>> guide = new HashMap<String, List<Epg.Prog>>();
+    private boolean epgRunning;
+    private boolean epgForceNext;
+    private static final long EPG_MAX_AGE_MS = 12L * 3600 * 1000;
+    private static final long EPG_REPARSE_MS = 6L * 3600 * 1000;
+    private final java.text.SimpleDateFormat hm = new java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault());
+    private TextView osdExtra;
+
+    // ------------------------------------------------------------------ temporizadores
+
+    private final Runnable hideOsd = new Runnable() {
+        @Override
+        public void run() {
+            osdCard.setVisibility(View.GONE);
+        }
+    };
+
+    private final Runnable digitsTask = new Runnable() {
+        @Override
+        public void run() {
+            jumpToDigits();
+        }
+    };
+
+    private final Runnable resumeTimeout = new Runnable() {
+        @Override
+        public void run() {
+            if (waitingResume) { // el último canal no apareció a tiempo: se arranca con el primero
+                waitingResume = false;
+                maybeStart();
+            }
+        }
+    };
+
+    private final Runnable sleepWarnTask = new Runnable() {
+        @Override
+        public void run() {
+            if (sleepAt == 0) {
+                return;
+            }
+            sleepWarned = true;
+            showOsd("Se apaga en 1 minuto. " + (isTv ? "Apretá cualquier tecla" : "Tocá la pantalla") + " para seguir mirando.", true);
+        }
+    };
+
+    private final Runnable sleepTask = new Runnable() {
+        @Override
+        public void run() {
+            if (sleepAt == 0) {
+                return;
+            }
+            sleepAt = 0;
+            sleepWarned = false;
+            log("Temporizador: se apagó la app");
+            if (casting) {
+                cast.stop();
+            }
+            releasePlayer();
+            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            finish();
+        }
+    };
+
+    private final Runnable gridRefresh = new Runnable() {
+        @Override
+        public void run() {
+            if (searchOpen) { // a medida que se verifican, los canales se marcan "sin señal" en la grilla
+                adapter.notifyDataSetChanged();
+                handler.postDelayed(this, 3000);
+            }
+        }
+    };
+
+    private final Runnable epgTask = new Runnable() {
+        @Override
+        public void run() {
+            boolean force = epgForceNext;
+            epgForceNext = false;
+            refreshEpg(force);
+        }
+    };
+
+    private final Runnable preloadTask = new Runnable() {
+        @Override
+        public void run() {
+            startPreload();
+        }
+    };
+
+    private final Runnable preloadExpire = new Runnable() {
+        @Override
+        public void run() {
+            releasePre(); // un vivo preparado hace mucho ya quedó atrasado
+        }
+    };
+
+    private final Runnable prepareTimeoutTask = new Runnable() {
+        @Override
+        public void run() {
+            onPlayerFailure();
+        }
+    };
+
+    private final Runnable renderTimeoutTask = new Runnable() {
+        @Override
+        public void run() {
+            if (rendered) {
+                return;
+            }
+            // Algunos reproductores no avisan "primer cuadro": si ya avanzó la reproducción, está andando.
+            boolean progressing = false;
+            try {
+                progressing = mp != null && mp.isPlaying() && mp.getCurrentPosition() > 1500;
+            } catch (Exception ignored) {
+            }
+            if (progressing) {
+                onRendered();
+            } else {
+                onPlayerFailure();
+            }
+        }
+    };
+
+    private final Runnable bufferTimeoutTask = new Runnable() {
+        @Override
+        public void run() {
+            // Algunos equipos avisan "cargando" pero nunca "listo": si el video avanzó, no pasa nada.
+            if (rendered && playbackPosition() > bufferStartPos + 500) {
+                setLoading(false);
+                return;
+            }
+            onPlayerFailure();
+        }
+    };
+
+    private final Runnable castLoadTimeoutTask = new Runnable() {
+        @Override
+        public void run() {
+            onCastLoadFailed("sin respuesta");
+        }
+    };
+
+    private final CastController.Listener castListener = new CastController.Listener() {
+        @Override
+        public void onReady(final String deviceName) {
+            handler.post(new Runnable() {
+                @Override
+                public void run() {
+                    onCastReady(deviceName);
+                }
+            });
+        }
+
+        @Override
+        public void onPlaying() {
+            handler.post(new Runnable() {
+                @Override
+                public void run() {
+                    onCastPlaying();
+                }
+            });
+        }
+
+        @Override
+        public void onLoadFailed(final String why) {
+            handler.post(new Runnable() {
+                @Override
+                public void run() {
+                    onCastLoadFailed(why);
+                }
+            });
+        }
+
+        @Override
+        public void onVolume(float level) {
+        }
+
+        @Override
+        public void onClosed(final String reason) {
+            handler.post(new Runnable() {
+                @Override
+                public void run() {
+                    onCastClosed(reason);
+                }
+            });
+        }
+    };
+
+    private final Runnable scanTask = new Runnable() {
+        @Override
+        public void run() {
+            scanList(channels);
+        }
+    };
+
+    // ------------------------------------------------------------------ ciclo de vida
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+
+        audio = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+        isTv = getPackageManager().hasSystemFeature("android.software.leanback")
+                || (getResources().getConfiguration().uiMode & Configuration.UI_MODE_TYPE_MASK)
+                == Configuration.UI_MODE_TYPE_TELEVISION;
+
+        probe = new StreamProbe(new File(getFilesDir(), "health.txt"),
+                "stagefright/1.2 (Linux;Android " + Build.VERSION.RELEASE + ")", PROBE_BUDGET_MS);
+        prefs = getSharedPreferences("tvcanales", MODE_PRIVATE);
+        favorites = readKeys("favs");
+        recents = readKeys("recent");
+        activeTab = prefs.getInt("tab", Tabs.ALL);
+        if (activeTab < 0 || activeTab >= Tabs.NAMES.length) {
+            activeTab = Tabs.ALL;
+        }
+        logos = new LogoLoader(getCacheDir(), dp(96));
+
+        buildUi();
+        registerPipReceiver();
+        cast.setListener(castListener);
+        if (cast.isReady()) { // se reabrió la app con una transmisión en curso
+            casting = true;
+            castLoadedUrl = cast.lastUrl();
+            castPanel.setVisibility(View.VISIBLE);
+            castTitle.setText("Transmitiendo a " + cast.deviceName());
+        }
+        gestures = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
+            @Override
+            public boolean onDown(MotionEvent e) {
+                return true;
+            }
+
+            @Override
+            public boolean onDoubleTap(MotionEvent e) {
+                if (inPip) {
+                    return false;
+                }
+                goPrevious();
+                return true;
+            }
+
+            @Override
+            public boolean onSingleTapConfirmed(MotionEvent e) {
+                if (inPip) {
+                    return false;
+                }
+                if (statusRetry) {
+                    retry();
+                } else {
+                    showOsd(null, false);
+                }
+                return true;
+            }
+
+            @Override
+            public boolean onFling(MotionEvent e1, MotionEvent e2, float vx, float vy) {
+                if (e1 == null || e2 == null) {
+                    return false;
+                }
+                float dx = e2.getX() - e1.getX();
+                float dy = e2.getY() - e1.getY();
+                if (Math.abs(dx) > dp(80) && Math.abs(dx) > Math.abs(dy) * 1.5f && Math.abs(vx) > dp(200)) {
+                    changeChannel(dx < 0 ? 1 : -1); // deslizar hacia la izquierda = siguiente
+                    return true;
+                }
+                return false;
+            }
+        });
+    }
+
+    private void buildUi() {
+        root = new FrameLayout(this);
+        root.setBackgroundColor(Color.BLACK);
+
+        surface = new AspectSurface(this);
+        surface.getHolder().addCallback(this);
+        root.addView(surface, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER));
+
+        castPanel = new LinearLayout(this);
+        castPanel.setOrientation(LinearLayout.VERTICAL);
+        castPanel.setGravity(Gravity.CENTER);
+        castPanel.setBackgroundColor(Color.BLACK);
+        castPanel.setPadding(dp(24), dp(24), dp(24), dp(24));
+        castPanel.setVisibility(View.GONE);
+        castTitle = new TextView(this);
+        castTitle.setTextColor(Color.WHITE);
+        castTitle.setTextSize(isTv ? 30 : 22);
+        castTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        castTitle.setGravity(Gravity.CENTER);
+        castPanel.addView(castTitle);
+        castSub = new TextView(this);
+        castSub.setTextColor(Color.argb(200, 255, 255, 255));
+        castSub.setTextSize(isTv ? 22 : 17);
+        castSub.setGravity(Gravity.CENTER);
+        castSub.setPadding(0, dp(10), 0, dp(10));
+        castPanel.addView(castSub);
+        TextView castHint = new TextView(this);
+        castHint.setTextColor(Color.argb(140, 255, 255, 255));
+        castHint.setTextSize(isTv ? 18 : 14);
+        castHint.setGravity(Gravity.CENTER);
+        castHint.setText(isTv ? "Arriba / abajo: canal   ·   Izquierda / derecha: volumen de la TV / Chromecast"
+                : "Deslizá ← → para cambiar de canal\nLas teclas de volumen suben el volumen de la TV / Chromecast");
+        castPanel.addView(castHint);
+        TextView castStop = new TextView(this);
+        castStop.setText("Dejar de transmitir");
+        castStop.setTextColor(Color.WHITE);
+        castStop.setTextSize(isTv ? 22 : 17);
+        castStop.setBackgroundColor(Color.argb(90, 255, 255, 255));
+        castStop.setPadding(dp(22), dp(12), dp(22), dp(12));
+        castStop.setGravity(Gravity.CENTER);
+        castStop.setClickable(true);
+        castStop.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                stopCasting();
+            }
+        });
+        LinearLayout.LayoutParams stopLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        stopLp.topMargin = dp(26);
+        castPanel.addView(castStop, stopLp);
+        root.addView(castPanel, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        spinner = new ProgressBar(this);
+        spinner.setVisibility(View.GONE);
+        root.addView(spinner, new FrameLayout.LayoutParams(dp(48), dp(48), Gravity.CENTER));
+
+        // ficha del canal: logo + nombre + país / categoría / fuente / calidad + aviso
+        osdCard = new LinearLayout(this);
+        osdCard.setOrientation(LinearLayout.HORIZONTAL);
+        osdCard.setGravity(Gravity.CENTER_VERTICAL);
+        osdCard.setBackground(round(Color.argb(200, 16, 19, 25), 14));
+        osdCard.setPadding(dp(12), dp(8), dp(16), dp(8));
+        osdCard.setVisibility(View.GONE);
+        osdLogo = new ImageView(this);
+        osdLogo.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        LinearLayout.LayoutParams logoLp = new LinearLayout.LayoutParams(dp(isTv ? 84 : 56), dp(isTv ? 64 : 42));
+        logoLp.rightMargin = dp(12);
+        osdCard.addView(osdLogo, logoLp);
+        LinearLayout osdTexts = new LinearLayout(this);
+        osdTexts.setOrientation(LinearLayout.VERTICAL);
+        osd = new TextView(this);
+        osd.setTextColor(Color.WHITE);
+        osd.setTextSize(isTv ? 26 : 17);
+        osd.setTypeface(Typeface.DEFAULT_BOLD);
+        osdTexts.addView(osd);
+        osdInfo = new TextView(this);
+        osdInfo.setTextColor(Color.argb(210, 255, 255, 255));
+        osdInfo.setTextSize(isTv ? 18 : 13);
+        osdTexts.addView(osdInfo);
+        osdNow = new TextView(this);
+        osdNow.setTextColor(Color.rgb(150, 205, 255));
+        osdNow.setTextSize(isTv ? 19 : 14);
+        osdNow.setMaxLines(3);
+        osdTexts.addView(osdNow);
+        osdExtra = new TextView(this);
+        osdExtra.setTextColor(Color.rgb(255, 214, 120));
+        osdExtra.setTextSize(isTv ? 19 : 14);
+        osdTexts.addView(osdExtra);
+        osdCard.addView(osdTexts);
+        osdCard.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showSchedule();
+            }
+        });
+        FrameLayout.LayoutParams osdLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP | Gravity.LEFT);
+        osdLp.setMargins(dp(isTv ? 40 : 62), dp(isTv ? 30 : 24), dp(64), 0);
+        root.addView(osdCard, osdLp);
+
+        status = new TextView(this);
+        status.setTextColor(Color.WHITE);
+        status.setTextSize(isTv ? 28 : 18);
+        status.setGravity(Gravity.CENTER);
+        status.setPadding(dp(24), 0, dp(24), 0);
+        status.setVisibility(View.GONE);
+        root.addView(status, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+
+        searchIcon = new SearchIconView(this);
+        searchIcon.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                openSearch();
+            }
+        });
+        if (isTv) {
+            searchIcon.setVisibility(View.GONE); // sin pantalla táctil no hay para qué
+        }
+        FrameLayout.LayoutParams iconLp = new FrameLayout.LayoutParams(dp(40), dp(40), Gravity.TOP | Gravity.RIGHT);
+        iconLp.setMargins(0, dp(24), dp(12), 0);
+        root.addView(searchIcon, iconLp);
+
+        menuIcon = new MenuIconView(this);
+        menuIcon.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                openMenu();
+            }
+        });
+        if (isTv) {
+            menuIcon.setVisibility(View.GONE); // en la TV se abre con OK dos veces o con la tecla MENÚ
+        }
+        FrameLayout.LayoutParams menuLp = new FrameLayout.LayoutParams(dp(40), dp(40), Gravity.TOP | Gravity.LEFT);
+        menuLp.setMargins(dp(12), dp(24), 0, 0);
+        root.addView(menuIcon, menuLp);
+
+        searchPanel = buildSearchPanel();
+        root.addView(searchPanel, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        setContentView(root);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        resumed = true;
+        if (channels.isEmpty()) {
+            if (!loading) {
+                loadPlaylist();
+            }
+        } else {
+            maybeStart();
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        resumed = false;
+        handler.removeCallbacks(hideOsd);
+        if (!pipRequested && !inPip) { // en la ventana flotante el video tiene que seguir
+            releasePlayer();
+            started = false;
+        }
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                probe.save();
+            }
+        }).start();
+        super.onPause();
+    }
+
+    @Override
+    protected void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        // Al apretar Inicio: pasar a ventana flotante si el usuario lo pidió en el menú
+        if (prefs != null && prefs.getBoolean("autoPip", false) && !casting && started && rendered
+                && !searchOpen && !menuOpen && !inPip && pipSupported()) {
+            enterFloating(false);
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        stopDiscovery();
+        if (castDialog != null) {
+            try {
+                castDialog.dismiss();
+            } catch (Exception ignored) {
+            }
+        }
+        cast.setListener(null); // la transmisión sigue en el servicio, esta pantalla ya no escucha
+        try {
+            if (pipReceiver != null) {
+                unregisterReceiver(pipReceiver);
+            }
+        } catch (Exception ignored) {
+        }
+        releasePlayer();
+        super.onDestroy();
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus && !searchOpen) {
+            applyImmersive();
+        }
+    }
+
+    private void applyImmersive() {
+        getWindow().getDecorView().setSystemUiVisibility(
+                View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                        | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                        | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                        | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                        | View.SYSTEM_UI_FLAG_FULLSCREEN
+                        | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (searchOpen) {
+            closeSearch();
+        } else {
+            super.onBackPressed();
+        }
+    }
+
+    // ------------------------------------------------------------------ superficie de video
+
+    @Override
+    public void surfaceCreated(SurfaceHolder holder) {
+        surfaceReady = true;
+        maybeStart();
+    }
+
+    @Override
+    public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
+    }
+
+    @Override
+    public void surfaceDestroyed(SurfaceHolder holder) {
+        surfaceReady = false;
+        releasePlayer();
+        started = false;
+    }
+
+    private void maybeStart() {
+        if (resumed && surfaceReady && !channels.isEmpty() && !started && !waitingResume) {
+            go(current);
+        }
+    }
+
+    // ------------------------------------------------------------------ gestos y teclas
+
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent ev) {
+        if (!searchOpen && !inPip) {
+            if (ev.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                gestureAllowed = !touchesIcon(searchIcon, ev) && !touchesIcon(menuIcon, ev) && !touchesIcon(osdCard, ev);
+            }
+            if (gestureAllowed) {
+                gestures.onTouchEvent(ev);
+            }
+        }
+        return super.dispatchTouchEvent(ev);
+    }
+
+    private boolean touchesIcon(View icon, MotionEvent ev) {
+        if (icon.getVisibility() != View.VISIBLE) {
+            return false;
+        }
+        int[] loc = new int[2];
+        icon.getLocationOnScreen(loc);
+        Rect r = new Rect(loc[0], loc[1], loc[0] + icon.getWidth(), loc[1] + icon.getHeight());
+        int slop = dp(8);
+        r.inset(-slop, -slop);
+        return r.contains((int) ev.getRawX(), (int) ev.getRawY());
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent e) {
+        int code = e.getKeyCode();
+        if (casting && !searchOpen && (code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN)) {
+            if (e.getAction() == KeyEvent.ACTION_DOWN) {
+                changeVolume(code == KeyEvent.KEYCODE_VOLUME_UP ? 1 : -1);
+            }
+            return true; // con Chromecast, el volumen es el del Chromecast
+        }
+        if (!searchOpen && e.getAction() == KeyEvent.ACTION_DOWN) {
+            boolean firstPress = e.getRepeatCount() == 0;
+            int digit = -1;
+            if (code >= KeyEvent.KEYCODE_0 && code <= KeyEvent.KEYCODE_9) {
+                digit = code - KeyEvent.KEYCODE_0;
+            } else if (code >= KeyEvent.KEYCODE_NUMPAD_0 && code <= KeyEvent.KEYCODE_NUMPAD_9) {
+                digit = code - KeyEvent.KEYCODE_NUMPAD_0;
+            }
+            if (digit >= 0) {
+                if (firstPress) {
+                    onDigit(digit);
+                }
+                return true;
+            }
+            switch (e.getKeyCode()) {
+                case KeyEvent.KEYCODE_MENU:
+                    if (firstPress) {
+                        openMenu();
+                    }
+                    return true;
+
+                case KeyEvent.KEYCODE_LAST_CHANNEL:
+                    if (firstPress) {
+                        goPrevious();
+                    }
+                    return true;
+
+                case KeyEvent.KEYCODE_INFO:
+                    if (firstPress) {
+                        showSchedule();
+                    }
+                    return true;
+
+                case KeyEvent.KEYCODE_GUIDE:
+                case KeyEvent.KEYCODE_SEARCH:
+                    if (firstPress) {
+                        openSearch();
+                    }
+                    return true;
+
+                case KeyEvent.KEYCODE_DPAD_UP:
+                case KeyEvent.KEYCODE_CHANNEL_UP:
+                case KeyEvent.KEYCODE_PAGE_UP:
+                case KeyEvent.KEYCODE_MEDIA_NEXT:
+                    if (firstPress) {
+                        changeChannel(1);
+                    }
+                    return true;
+
+                case KeyEvent.KEYCODE_DPAD_DOWN:
+                case KeyEvent.KEYCODE_CHANNEL_DOWN:
+                case KeyEvent.KEYCODE_PAGE_DOWN:
+                case KeyEvent.KEYCODE_MEDIA_PREVIOUS:
+                    if (firstPress) {
+                        changeChannel(-1);
+                    }
+                    return true;
+
+                case KeyEvent.KEYCODE_DPAD_RIGHT:
+                    changeVolume(1);
+                    return true;
+
+                case KeyEvent.KEYCODE_DPAD_LEFT:
+                    changeVolume(-1);
+                    return true;
+
+                case KeyEvent.KEYCODE_DPAD_CENTER:
+                case KeyEvent.KEYCODE_ENTER:
+                case KeyEvent.KEYCODE_NUMPAD_ENTER:
+                    if (firstPress) {
+                        if (statusRetry) {
+                            retry();
+                        } else if (isTv && osdCard.getVisibility() == View.VISIBLE) {
+                            openMenu(); // OK con el cartel a la vista = menú
+                        } else {
+                            showOsd(isTv ? "OK otra vez: menú" : null, false);
+                        }
+                    }
+                    return true;
+
+                default:
+                    break;
+            }
+        }
+        return super.dispatchKeyEvent(e);
+    }
+
+    private void changeChannel(int delta) {
+        if (channels.isEmpty()) {
+            return;
+        }
+        direction = delta > 0 ? 1 : -1;
+        skipChain = 0;
+        statusRetry = false;
+        hideStatus();
+        go(current + delta);
+    }
+
+    private void retry() {
+        statusRetry = false;
+        hideStatus();
+        skipChain = 0;
+        if (channels.isEmpty()) {
+            if (!loading) {
+                loadPlaylist();
+            }
+        } else {
+            for (M3u.Channel v : variants(channels.get(current))) {
+                probe.forget(v.url);
+            }
+            go(current);
+        }
+    }
+
+    // ------------------------------------------------------------------ pestañas, favoritos, recientes
+
+    private List<String> readKeys(String name) {
+        List<String> out = new ArrayList<String>();
+        String raw = prefs.getString(name, "");
+        for (String k : raw.split("\n")) {
+            if (k.length() > 0) {
+                out.add(k);
+            }
+        }
+        return out;
+    }
+
+    private void writeKeys(String name, List<String> keys) {
+        StringBuilder b = new StringBuilder();
+        for (int i = 0; i < keys.size(); i++) {
+            if (i > 0) {
+                b.append('\n');
+            }
+            b.append(keys.get(i));
+        }
+        prefs.edit().putString(name, b.toString()).apply();
+    }
+
+    private boolean isFavorite(M3u.Channel c) {
+        return favorites.contains(Sources.keyOf(c));
+    }
+
+    private void toggleFavorite(M3u.Channel c) {
+        String k = Sources.keyOf(c);
+        List<String> l = new ArrayList<String>(favorites);
+        boolean added = !l.remove(k);
+        if (added) {
+            l.add(k);
+        }
+        favorites = l;
+        writeKeys("favs", l);
+        toast(added ? "★ " + c.name + " agregado a favoritos" : c.name + " quitado de favoritos");
+    }
+
+    private void addRecent(M3u.Channel c) {
+        recents = Tabs.pushFront(recents, Sources.keyOf(c), MAX_RECENTS);
+        writeKeys("recent", recents);
+    }
+
+    /** La lista completa cambió (carga, actualización, fuentes nuevas): rehace la pestaña sin mover el canal actual. */
+    private void setAll(List<M3u.Channel> unified) {
+        allChannels = unified;
+        M3u.Channel keep = channels.isEmpty() ? null : channels.get(Math.min(current, channels.size() - 1));
+        int want = prefs.getInt("tab", Tabs.ALL);
+        if (want != activeTab && want >= 0 && want < Tabs.NAMES.length) {
+            // la pestaña elegida estaba vacía (sus canales vienen de otra fuente): se vuelve a ella cuando ya no lo está,
+            // siempre que el canal que se está mirando también esté ahí
+            List<M3u.Channel> w = buildTab(want, keep);
+            if (!w.isEmpty() && (keep == null || !started || indexOfKey(w, Sources.keyOf(keep), -1) >= 0)) {
+                activeTab = want;
+            }
+        }
+        List<M3u.Channel> l = buildTab(activeTab, keep);
+        if (l.isEmpty()) { // por ejemplo "Favoritos" sin ninguno todavía
+            activeTab = Tabs.ALL;
+            l = buildTab(Tabs.ALL, keep);
+        }
+        channels = l;
+        current = keep == null ? 0 : Math.max(0, indexOfKey(l, Sources.keyOf(keep), Math.min(current, l.size() - 1)));
+    }
+
+    /** Pasa a la pestaña [tab] parado en [keep]. */
+    private void useTab(int tab, M3u.Channel keep) {
+        List<M3u.Channel> l = buildTab(tab, keep);
+        if (l.isEmpty()) {
+            return;
+        }
+        activeTab = tab;
+        prefs.edit().putInt("tab", tab).apply();
+        channels = l;
+        current = keep == null ? 0 : Math.max(0, indexOfKey(l, Sources.keyOf(keep), 0));
+    }
+
+    private boolean hideDead() {
+        return prefs.getBoolean("hideDead", true);
+    }
+
+    /** Sin señal: todas sus direcciones fallaron acá, o nunca se probaron acá y el chequeo de IPTV4FREE dice que fallan. */
+    private boolean isDead(M3u.Channel c) {
+        java.util.Set<String> remote = remoteDead;
+        for (M3u.Channel v : variants(c)) {
+            int st = probe.state(v.url);
+            if (st == StreamProbe.ALIVE || st == StreamProbe.UNKNOWN && !remote.contains(v.url)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** Los canales de una pestaña, sin los caídos si así se eligió (salvo [keep], que se está mirando). */
+    private List<M3u.Channel> buildTab(int tab, M3u.Channel keep) {
+        List<M3u.Channel> l = Tabs.build(tab, allChannels, favorites, recents);
+        if (!hideDead() || tab == Tabs.FAVORITES || tab == Tabs.RECENT) {
+            return l;
+        }
+        String keepKey = keep == null ? null : Sources.keyOf(keep);
+        List<M3u.Channel> out = new ArrayList<M3u.Channel>(l.size());
+        for (int i = 0; i < l.size(); i++) {
+            M3u.Channel c = l.get(i);
+            if (!isDead(c) || keepKey != null && Sources.keyOf(c).equals(keepKey)) {
+                out.add(c);
+            }
+        }
+        return out.isEmpty() ? l : out;
+    }
+
+    /** Verifica en segundo plano (de a poco, sin apurar a nadie) los primeros canales de una lista. */
+    private void scanList(List<M3u.Channel> l) {
+        int n = Math.min(l.size(), 300);
+        for (int i = 0; i < n; i++) {
+            M3u.Channel c = l.get(i);
+            probe.scan(c.url, c.headers);
+        }
+    }
+
+    /** Vuelve al canal que se estaba mirando antes (doble toque, tecla "último canal" o menú). */
+    private void goPrevious() {
+        if (prevKey == null || allChannels.isEmpty()) {
+            showOsd("Todavía no hay un canal anterior", false);
+            return;
+        }
+        int idx = indexOfKey(channels, prevKey, -1);
+        if (idx < 0) {
+            int a = indexOfKey(allChannels, prevKey, -1);
+            if (a < 0) {
+                showOsd("El canal anterior ya no está en la lista", false);
+                return;
+            }
+            useTab(Tabs.ALL, allChannels.get(a));
+            idx = current;
+        }
+        direction = idx >= current ? 1 : -1;
+        skipChain = 0;
+        statusRetry = false;
+        hideStatus();
+        go(idx);
+    }
+
+    // ------------------------------------------------------------------ temporizador de apagado
+
+    @Override
+    public void onUserInteraction() {
+        super.onUserInteraction();
+        if (sleepWarned) { // tocó algo en el último minuto: sigue mirando
+            cancelSleep();
+            toast("Temporizador cancelado");
+            showOsd(null, false);
+        }
+    }
+
+    private void setSleep(int minutes) {
+        cancelSleep();
+        if (minutes <= 0) {
+            return;
+        }
+        long ms = minutes * 60000L;
+        sleepAt = System.currentTimeMillis() + ms;
+        handler.postDelayed(sleepWarnTask, ms - 60000L);
+        handler.postDelayed(sleepTask, ms);
+        log("Temporizador: " + minutes + " min");
+        toast("La app se apaga en " + minutes + " minutos");
+    }
+
+    private void cancelSleep() {
+        sleepAt = 0;
+        sleepWarned = false;
+        handler.removeCallbacks(sleepWarnTask);
+        handler.removeCallbacks(sleepTask);
+    }
+
+    private void pickSleep() {
+        final int[] mins = {15, 30, 60, 90, 120};
+        final android.app.Dialog[] d = new android.app.Dialog[1];
+        LinearLayout box = sheetBox();
+        sheetTitle(box, "⏰  Temporizador de apagado", sleepAt > 0 ? "Se apaga en "
+                + Math.max(1, (sleepAt - System.currentTimeMillis()) / 60000) + " minutos" : "La app se cierra sola al terminar");
+        sectionLabel(box, "Apagar en");
+        List<View> tiles = new ArrayList<View>();
+        for (int i = 0; i < mins.length; i++) {
+            final int m = mins[i];
+            tiles.add(tile(m < 60 ? "🕐" : m < 120 ? "🕑" : "🕓", m < 60 ? m + " min" : m / 60 + (m % 60 == 0 ? "" : ",5") + " h",
+                    true, new Runnable() {
+                        @Override
+                        public void run() {
+                            d[0].dismiss();
+                            setSleep(m);
+                        }
+                    }));
+        }
+        tiles.add(tile("🚫", sleepAt > 0 ? "Cancelar" : "Sin timer", true, new Runnable() {
+            @Override
+            public void run() {
+                d[0].dismiss();
+                if (sleepAt > 0) {
+                    toast("Temporizador cancelado");
+                }
+                cancelSleep();
+            }
+        }));
+        tileGrid(box, tiles);
+        d[0] = sheet(box, false);
+        if (isTv) {
+            tiles.get(0).requestFocus();
+        }
+    }
+
+    // ------------------------------------------------------------------ diagnóstico
+
+    private final java.text.SimpleDateFormat logFmt = new java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault());
+
+    /** Anota un evento para la pantalla de diagnóstico (se puede llamar desde cualquier hilo). */
+    private void log(String event) {
+        synchronized (diag) {
+            diag.addFirst(logFmt.format(new java.util.Date()) + "  " + event);
+            while (diag.size() > 40) {
+                diag.removeLast();
+            }
+        }
+    }
+
+    private static String age(File f) {
+        if (!f.exists()) {
+            return "sin copia";
+        }
+        long min = Math.max(0, (System.currentTimeMillis() - f.lastModified()) / 60000);
+        String a = min < 60 ? min + " min" : min / 60 + " h";
+        return String.format(java.util.Locale.ROOT, "%.1f MB, de hace %s", f.length() / 1048576.0, a);
+    }
+
+    private String diagText() {
+        StringBuilder b = new StringBuilder();
+        String ver = "?";
+        try {
+            ver = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (Exception ignored) {
+        }
+        b.append("TV Canales ").append(ver).append(" · Android ").append(Build.VERSION.RELEASE).append(" · ")
+                .append(Build.MANUFACTURER).append(' ').append(Build.MODEL).append(isTv ? " (TV)" : "").append('\n');
+        String net = "sin conexión";
+        try {
+            ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+            NetworkInfo ni = cm == null ? null : cm.getActiveNetworkInfo();
+            if (ni != null && ni.isConnected()) {
+                net = ni.getTypeName() + (cm.isActiveNetworkMetered() ? " (con límite de datos)" : "");
+            }
+        } catch (Exception ignored) {
+        }
+        b.append("Red: ").append(net).append(probe.looksOffline() ? " · parece sin internet" : "").append("\n\n");
+
+        b.append("LISTAS\n");
+        b.append("· Principal (iptv-org español): ").append(baseStatus).append('\n');
+        for (Sources.Source src : Sources.ALL) {
+            String st = sourceOn(src) ? srcStatus.get(src.id) : "apagada";
+            b.append("· ").append(src.label).append(src.id.equals("iptvorg_ar") ? " (Argentina)" : "")
+                    .append(src.id.equals("iptvorg") ? " (todo)" : "").append(": ")
+                    .append(st == null ? "cargando…" : st).append('\n');
+        }
+        int dead = 0;
+        int alive = 0;
+        int alts = 0;
+        for (int i = 0; i < allChannels.size(); i++) {
+            M3u.Channel c = allChannels.get(i);
+            alts += c.alts.size();
+            if (isDead(c)) {
+                dead++;
+            } else {
+                for (M3u.Channel v : variants(c)) {
+                    if (probe.state(v.url) == StreamProbe.ALIVE) {
+                        alive++;
+                        break;
+                    }
+                }
+            }
+        }
+        b.append("Canales: ").append(allChannels.size()).append(" (más ").append(alts).append(" señales alternativas)\n");
+        b.append("Verificados andando: ").append(alive).append(" · sin señal: ").append(dead)
+                .append(" · sin verificar: ").append(allChannels.size() - alive - dead)
+                .append(hideDead() ? " · los sin señal están ocultos" : "").append('\n');
+        b.append("Chequeo IPTV4FREE: ").append(healthStatus).append("\n");
+        b.append("Pestañas:");
+        for (int t : Tabs.ORDER) {
+            b.append(' ').append(Tabs.NAMES[t]).append(' ').append(Tabs.build(t, allChannels, favorites, recents).size());
+            b.append(t == Tabs.ALL ? "" : " ·");
+        }
+        b.append("\n\nGUÍA DE PROGRAMACIÓN\n").append(epgStatus).append('\n');
+        for (String[] src : Epg.SOURCES) {
+            b.append("· ").append(src[1]).append(": ").append(age(new File(getFilesDir(), "epg_" + src[0] + ".xml.gz"))).append('\n');
+        }
+
+        b.append("\nAHORA\n");
+        if (!channels.isEmpty()) {
+            M3u.Channel c = channels.get(current);
+            M3u.Channel v = playing != null && playingFor == c ? playing : c;
+            String host = "";
+            try {
+                host = new URL(v.url).getHost();
+            } catch (Exception ignored) {
+            }
+            b.append(Tabs.NAMES[activeTab]).append(' ').append(current + 1).append('/').append(channels.size()).append(": ")
+                    .append(c.name).append('\n');
+            b.append("Señal ").append(variantIdx + 1).append('/').append(variants(c).size()).append(" · ")
+                    .append(v.source.length() > 0 ? v.source : Sources.BASE_LABEL).append(" · ").append(host)
+                    .append(videoH > 0 && rendered ? " · " + videoW + "x" + videoH : "").append('\n');
+            b.append("Guía: ").append(progsOf(c) == null ? "no" : "sí").append('\n');
+        }
+        b.append("Precarga: ").append(pre != null && preFor != null ? (preReady ? "lista: " : "preparando: ") + preFor.name
+                : metered() ? "apagada (datos móviles)" : "ninguna").append('\n');
+        if (sleepAt > 0) {
+            b.append("Temporizador: se apaga en ").append(Math.max(1, (sleepAt - System.currentTimeMillis()) / 60000)).append(" min\n");
+        }
+        if (lastPlayerError.length() > 0) {
+            b.append("Último error del reproductor: ").append(lastPlayerError).append('\n');
+        }
+        b.append("\nÚLTIMOS EVENTOS\n");
+        synchronized (diag) {
+            for (String l : diag) {
+                b.append(l).append('\n');
+            }
+        }
+        return b.toString();
+    }
+
+    private void showDiag() {
+        final String text = diagText();
+        TextView tv = new TextView(this);
+        tv.setText(text);
+        tv.setTextColor(Color.WHITE);
+        tv.setTextSize(isTv ? 15 : 12);
+        tv.setTypeface(Typeface.MONOSPACE);
+        tv.setPadding(dp(18), dp(10), dp(18), dp(10));
+        tv.setTextIsSelectable(!isTv);
+        android.widget.ScrollView sv = new android.widget.ScrollView(this);
+        sv.addView(tv);
+        AlertDialog d = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                .setTitle("Estado y diagnóstico")
+                .setView(sv)
+                .setPositiveButton("Compartir", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        Intent i = new Intent(Intent.ACTION_SEND);
+                        i.setType("text/plain");
+                        i.putExtra(Intent.EXTRA_SUBJECT, "TV Canales: diagnóstico");
+                        i.putExtra(Intent.EXTRA_TEXT, text);
+                        try {
+                            startActivity(Intent.createChooser(i, "Compartir diagnóstico"));
+                        } catch (Exception e) {
+                            copyText(text);
+                        }
+                    }
+                })
+                .setNeutralButton("Copiar", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        copyText(text);
+                    }
+                })
+                .setNegativeButton("Cerrar", null)
+                .create();
+        d.setOnDismissListener(new DialogInterface.OnDismissListener() {
+            @Override
+            public void onDismiss(DialogInterface dialog) {
+                applyImmersive();
+            }
+        });
+        d.show();
+    }
+
+    private void copyText(String text) {
+        try {
+            android.content.ClipboardManager cb = (android.content.ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            cb.setPrimaryClip(android.content.ClipData.newPlainText("TV Canales", text));
+            toast("Diagnóstico copiado: pegalo en un mensaje");
+        } catch (Exception e) {
+            toast("No se pudo copiar");
+        }
+    }
+
+    private static int indexOfKey(List<M3u.Channel> l, String key, int fallback) {
+        for (int i = 0; i < l.size(); i++) {
+            if (Sources.keyOf(l.get(i)).equals(key)) {
+                return i;
+            }
+        }
+        return fallback;
+    }
+
+    private static List<M3u.Channel> variants(M3u.Channel c) {
+        List<M3u.Channel> l = new ArrayList<M3u.Channel>(1 + c.alts.size());
+        l.add(c);
+        l.addAll(c.alts);
+        return l;
+    }
+
+    private void onDigit(int d) {
+        if (channels.isEmpty()) {
+            return;
+        }
+        if (digits.length() >= 4) {
+            digits.setLength(0);
+        }
+        digits.append(d);
+        showOsd("Ir al canal " + digits + "…", true);
+        handler.removeCallbacks(digitsTask);
+        handler.postDelayed(digitsTask, 1600);
+    }
+
+    private void jumpToDigits() {
+        int n;
+        try {
+            n = Integer.parseInt(digits.toString());
+        } catch (NumberFormatException e) {
+            n = 0;
+        }
+        digits.setLength(0);
+        if (n < 1 || n > channels.size()) {
+            showOsd("No hay canal " + n + " en " + Tabs.NAMES[activeTab] + " (hay " + channels.size() + ")", false);
+            return;
+        }
+        direction = n - 1 >= current ? 1 : -1;
+        skipChain = 0;
+        statusRetry = false;
+        hideStatus();
+        go(n - 1);
+    }
+
+    private void changeVolume(int delta) {
+        if (casting) {
+            float v = cast.changeVolume(delta * 0.05f);
+            if (v >= 0f) {
+                showOsd("Volumen de " + cast.deviceName() + " " + Math.round(v * 100) + "%", false);
+            }
+            return;
+        }
+        if (audio == null) {
+            return;
+        }
+        if (audio.isVolumeFixed()) {
+            showOsd("Volumen fijo: usá el control remoto del TV", false);
+            return;
+        }
+        audio.adjustStreamVolume(AudioManager.STREAM_MUSIC,
+                delta > 0 ? AudioManager.ADJUST_RAISE : AudioManager.ADJUST_LOWER, 0);
+        int v = audio.getStreamVolume(AudioManager.STREAM_MUSIC);
+        int max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+        showOsd("Volumen " + v + " / " + max, false);
+    }
+
+    // ------------------------------------------------------------------ lista de canales
+
+    private void loadPlaylist() {
+        loading = true;
+        statusRetry = false;
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                boolean delivered = false;
+
+                // 1) Lista guardada: sirve para arrancar al instante
+                List<M3u.Channel> cached = M3u.parse(readCache());
+                if (!cached.isEmpty()) {
+                    final ChannelOrder.Result r = ChannelOrder.arrange(cached);
+                    handler.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            onPlaylistLoaded(r);
+                        }
+                    });
+                    delivered = true;
+                } else {
+                    handler.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            showStatus("Cargando canales…");
+                        }
+                    });
+                }
+
+                // 2) Lista actualizada: se guarda para la próxima vez (y se usa ahora si no había nada guardado)
+                try {
+                    String text = download(PLAYLIST_URL);
+                    List<M3u.Channel> fresh = M3u.parse(text);
+                    if (!fresh.isEmpty()) {
+                        writeCache(text);
+                        if (!delivered) {
+                            final ChannelOrder.Result r = ChannelOrder.arrange(fresh);
+                            handler.post(new Runnable() {
+                                @Override
+                                public void run() {
+                                    onPlaylistLoaded(r);
+                                }
+                            });
+                            delivered = true;
+                        }
+                    }
+                } catch (Exception ignored) {
+                    // sin internet o servidor caído
+                }
+
+                if (!delivered) {
+                    handler.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            onPlaylistLoaded(null);
+                        }
+                    });
+                }
+                handler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        loading = false;
+                    }
+                });
+            }
+        }).start();
+    }
+
+    private void onPlaylistLoaded(ChannelOrder.Result r) {
+        if (r == null || r.channels.isEmpty()) {
+            baseStatus = "no se pudo cargar";
+            log("Lista principal: no se pudo cargar");
+            statusRetry = true;
+            showStatus("No se pudo cargar la lista de canales.\n"
+                    + "Revisá la conexión a internet. " + tapOrOk() + " para reintentar.");
+            return;
+        }
+        baseChannels = r.channels;
+        channels = new ArrayList<M3u.Channel>();
+        setAll(Sources.unify(r.channels));
+        baseStatus = r.channels.size() + " canales";
+        log("Lista principal: " + r.channels.size() + " canales");
+        current = 0; // el primero de la pestaña (en "Todo" y "Argentina": El Trece)…
+        if (!started && !casting && prefs.getBoolean("resumeLast", true) && !recents.isEmpty()) {
+            // …salvo que se siga con el último canal visto
+            String last = recents.get(0);
+            int idx = indexOfKey(channels, last, -1);
+            if (idx >= 0) {
+                current = idx;
+            } else {
+                int a = indexOfKey(allChannels, last, -1);
+                if (a >= 0) {
+                    useTab(Tabs.ALL, allChannels.get(a));
+                } else { // puede venir de otra fuente, que se carga enseguida
+                    waitingResume = true;
+                    handler.postDelayed(resumeTimeout, 6000);
+                }
+            }
+        }
+        String castUrl = casting ? cast.lastUrl() : null;
+        if (castUrl != null) { // la transmisión sigue con el canal que estaba
+            for (int i = 0; i < channels.size(); i++) {
+                for (M3u.Channel v : variants(channels.get(i))) {
+                    if (v.url.equals(castUrl)) {
+                        current = i;
+                        castLoadedUrl = castUrl;
+                        break;
+                    }
+                }
+            }
+        }
+        hideStatus();
+        maybeStart();
+        handler.postDelayed(scanTask, 2500);
+        loadExtras(false);
+    }
+
+    private String download(String address) throws IOException {
+        HttpURLConnection c = (HttpURLConnection) new URL(address).openConnection();
+        c.setConnectTimeout(10000);
+        c.setReadTimeout(20000);
+        c.setRequestProperty("User-Agent", "TVCanales/2.0");
+        try {
+            if (c.getResponseCode() != 200) {
+                throw new IOException("HTTP " + c.getResponseCode());
+            }
+            InputStream in = c.getInputStream();
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[16384];
+            int n;
+            while ((n = in.read(buf)) != -1) {
+                out.write(buf, 0, n);
+            }
+            in.close();
+            return out.toString("UTF-8");
+        } finally {
+            c.disconnect();
+        }
+    }
+
+    private File cacheFile() {
+        return new File(getFilesDir(), "spa.m3u");
+    }
+
+    // ------------------------------------------------------------------ guía de programación
+
+    /** Baja las guías si hace falta (cada 12 h; con datos móviles, solo si no hay o son muy viejas) y las lee. */
+    private void refreshEpg(final boolean force) {
+        if (epgRunning || allChannels.isEmpty()) {
+            return;
+        }
+        epgRunning = true;
+        final List<M3u.Channel> snap = allChannels;
+        boolean pluto = false;
+        for (Sources.Source src : Sources.ALL) {
+            if (src.pluto && sourceOn(src)) {
+                pluto = true;
+            }
+        }
+        final boolean plutoOn = pluto;
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                Thread.currentThread().setPriority(Thread.MIN_PRIORITY);
+                List<File> files = new ArrayList<File>();
+                boolean meter = metered();
+                for (String[] src : Epg.SOURCES) {
+                    if (src[0].equals("pluto") && !plutoOn) {
+                        continue;
+                    }
+                    File f = new File(getFilesDir(), "epg_" + src[0] + ".xml.gz");
+                    long age = f.exists() ? System.currentTimeMillis() - f.lastModified() : Long.MAX_VALUE;
+                    boolean want = force || age > EPG_MAX_AGE_MS && (!meter || !f.exists() || age > 4 * EPG_MAX_AGE_MS);
+                    if (want) {
+                        String err = downloadToFile(src[2], f);
+                        log("Guía " + src[1] + (err == null ? ": bajada (" + age(f) + ")" : ": no se pudo bajar (" + err + ")"));
+                    }
+                    if (f.exists()) {
+                        files.add(f);
+                    }
+                }
+                // chequeo diario de IPTV4FREE (chico): qué direcciones de su catálogo andan
+                File hf = new File(getFilesDir(), "i4f_health.json");
+                long hAge = hf.exists() ? System.currentTimeMillis() - hf.lastModified() : Long.MAX_VALUE;
+                if (force || hAge > EPG_MAX_AGE_MS) {
+                    downloadToFile(RemoteHealth.URL, hf);
+                }
+                RemoteHealth rh = hf.exists() ? RemoteHealth.parse(readFile(hf)) : null;
+                if (rh != null) {
+                    java.util.Set<String> deadSet = new java.util.HashSet<String>();
+                    long nowH = System.currentTimeMillis();
+                    int known = 0;
+                    for (M3u.Channel c : snap) {
+                        for (M3u.Channel v : variants(c)) {
+                            Boolean w = rh.works(v.url, nowH);
+                            if (w != null) {
+                                known++;
+                                if (!w) {
+                                    deadSet.add(v.url);
+                                }
+                            }
+                        }
+                    }
+                    remoteDead = deadSet;
+                    healthStatus = known + " direcciones chequeadas, " + deadSet.size() + " fallan ("
+                            + Math.max(0, (nowH - rh.checked) / 3600000) + " h de antigüedad)";
+                } else {
+                    healthStatus = "no disponible";
+                }
+                long t0 = System.currentTimeMillis();
+                Map<String, List<Epg.Prog>> m = new HashMap<String, List<Epg.Prog>>();
+                if (!files.isEmpty()) {
+                    Epg.Wanted w = Epg.wanted(snap);
+                    long now = System.currentTimeMillis();
+                    for (File f : files) {
+                        Reader r = null;
+                        try {
+                            r = Epg.open(new FileInputStream(f));
+                            Epg.parse(r, w, now - 4 * 3600000L, now + 30 * 3600000L, m);
+                        } catch (Exception ignored) {
+                            // archivo roto: se usa lo que haya de las otras guías
+                        } finally {
+                            if (r != null) {
+                                try {
+                                    r.close();
+                                } catch (IOException ignored) {
+                                }
+                            }
+                        }
+                    }
+                }
+                epgStatus = m.size() + " canales con programación (leída en "
+                        + (System.currentTimeMillis() - t0) / 1000.0 + " s)";
+                log("Guía: " + m.size() + " canales con programación");
+                final Map<String, List<Epg.Prog>> result = m;
+                handler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        epgRunning = false;
+                        if (!result.isEmpty() || guide.isEmpty()) {
+                            guide = result;
+                        }
+                        onGuideLoaded();
+                        handler.removeCallbacks(epgTask);
+                        handler.postDelayed(epgTask, EPG_REPARSE_MS);
+                    }
+                });
+            }
+        }).start();
+    }
+
+    private void onGuideLoaded() {
+        if (searchOpen) {
+            adapter.notifyDataSetChanged();
+        }
+        if (osdCard.getVisibility() == View.VISIBLE && !channels.isEmpty()) {
+            String line = nowLine(channels.get(current));
+            osdNow.setText(line == null ? "" : line);
+            osdNow.setVisibility(line == null ? View.GONE : View.VISIBLE);
+        }
+    }
+
+    /** Baja un archivo grande directo al disco (sin pasar por memoria). Solo lo reemplaza si bajó bien. */
+    /** null si bajó bien; si no, el motivo. */
+    private static String downloadToFile(String address, File dest) {
+        File tmp = new File(dest.getPath() + ".tmp");
+        HttpURLConnection c = null;
+        try {
+            c = (HttpURLConnection) new URL(address).openConnection();
+            c.setConnectTimeout(10000);
+            c.setReadTimeout(30000);
+            c.setRequestProperty("User-Agent", "TVCanales/2.0");
+            if (c.getResponseCode() != 200) {
+                return "HTTP " + c.getResponseCode();
+            }
+            InputStream in = c.getInputStream();
+            FileOutputStream out = new FileOutputStream(tmp);
+            byte[] buf = new byte[65536];
+            long total = 0;
+            int n;
+            try {
+                while ((n = in.read(buf)) != -1) {
+                    out.write(buf, 0, n);
+                    total += n;
+                    if (total > 120L * 1024 * 1024) {
+                        throw new IOException("demasiado grande");
+                    }
+                }
+            } finally {
+                out.close();
+                in.close();
+            }
+            if (total < 200) {
+                tmp.delete();
+                return "archivo vacío";
+            }
+            if (!tmp.renameTo(dest)) {
+                tmp.delete();
+                return "no se pudo guardar";
+            }
+            return null;
+        } catch (Exception e) {
+            tmp.delete();
+            return e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+        } finally {
+            if (c != null) {
+                c.disconnect();
+            }
+        }
+    }
+
+    private List<Epg.Prog> progsOf(M3u.Channel c) {
+        return guide.get(Sources.keyOf(c));
+    }
+
+    /** "Ahora: … · quedan 20 min" y "Después: 21:30 …", o null si no hay guía para el canal. */
+    private String nowLine(M3u.Channel c) {
+        long now = System.currentTimeMillis();
+        Epg.Prog[] nn = Epg.nowNext(progsOf(c), now);
+        if (nn[0] == null && nn[1] == null) {
+            return null;
+        }
+        StringBuilder b = new StringBuilder();
+        if (nn[0] != null) {
+            long left = Math.max(1, (nn[0].stop - now + 59999) / 60000);
+            b.append("Ahora: ").append(nn[0].title).append(" · quedan ").append(left).append(" min");
+        }
+        if (nn[1] != null) {
+            if (b.length() > 0) {
+                b.append('\n');
+            }
+            b.append("Después: ").append(hm.format(new java.util.Date(nn[1].start))).append(' ').append(nn[1].title);
+        }
+        return b.toString();
+    }
+
+    /** La programación del canal actual: lo de ahora con su descripción y lo que sigue. */
+    private void showSchedule() {
+        if (channels.isEmpty() || inPip || searchOpen) {
+            return;
+        }
+        M3u.Channel c = channels.get(current);
+        List<Epg.Prog> l = progsOf(c);
+        long now = System.currentTimeMillis();
+        StringBuilder b = new StringBuilder();
+        int shown = 0;
+        if (l != null) {
+            for (int i = 0; i < l.size() && shown < 10; i++) {
+                Epg.Prog p = l.get(i);
+                if (p.stop <= now) {
+                    continue;
+                }
+                boolean isNow = p.start <= now;
+                if (shown > 0) {
+                    b.append("\n\n");
+                }
+                b.append(isNow ? "▶ AHORA  " : "").append(hm.format(new java.util.Date(p.start))).append(" – ")
+                        .append(hm.format(new java.util.Date(p.stop))).append("\n").append(p.title);
+                if (isNow && p.desc.length() > 0) {
+                    b.append("\n").append(p.desc);
+                }
+                shown++;
+            }
+        }
+        if (shown == 0) {
+            b.append(guide.isEmpty() ? "La guía de programación todavía se está cargando (o no hay internet)."
+                    : "No hay guía de programación para este canal.");
+        }
+        AlertDialog d = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                .setTitle(c.name)
+                .setMessage(b.toString())
+                .setPositiveButton("Cerrar", null)
+                .create();
+        d.setOnDismissListener(new DialogInterface.OnDismissListener() {
+            @Override
+            public void onDismiss(DialogInterface dialog) {
+                applyImmersive();
+            }
+        });
+        d.show();
+    }
+
+    // ------------------------------------------------------------------ otras fuentes de canales
+
+    private boolean sourceOn(Sources.Source s) {
+        return prefs.getBoolean("src_" + s.id, true);
+    }
+
+    /**
+     * Baja (o lee del disco) las fuentes activadas y las suma al final de la lista principal. Todo en segundo plano:
+     * la pantalla sigue con la lista que ya tiene y recién cuando está lista se cambia, sin mover el canal actual.
+     */
+    private void loadExtras(final boolean force) {
+        final int gen = ++extrasGen;
+        final List<M3u.Channel> base = baseChannels;
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                for (int i = 0; i < Sources.ALL.length; i++) {
+                    Sources.Source src = Sources.ALL[i];
+                    if (!sourceOn(src)) {
+                        extraParsed.remove(src.id);
+                        continue;
+                    }
+                    if (gen != extrasGen) {
+                        return; // llegó un pedido más nuevo
+                    }
+                    if (force || !extraParsed.containsKey(src.id)) {
+                        List<M3u.Channel> list = fetchSource(src, force);
+                        if (list != null) {
+                            extraParsed.put(src.id, list);
+                            postMerged(gen, base, false); // lo que ya llegó se puede ver sin esperar al resto
+                        }
+                    }
+                }
+                postMerged(gen, base, true);
+            }
+        }).start();
+    }
+
+    private List<M3u.Channel> fetchSource(Sources.Source s, boolean force) {
+        File f = new File(getFilesDir(), "src_" + s.id + ".dat");
+        long age = f.exists() ? System.currentTimeMillis() - f.lastModified() : Long.MAX_VALUE;
+        if (!force && age < EXTRA_MAX_AGE_MS) {
+            List<M3u.Channel> l = Sources.parse(s, readFile(f));
+            if (!l.isEmpty()) {
+                srcStatus.put(s.id, l.size() + " canales (guardada: " + age(f) + ")");
+                return l;
+            }
+        }
+        String why = "lista vacía";
+        try {
+            String text = download(s.url);
+            List<M3u.Channel> l = Sources.parse(s, text);
+            if (!l.isEmpty()) {
+                writeFile(f, text);
+                srcStatus.put(s.id, l.size() + " canales (recién bajada)");
+                log(s.label + ": " + l.size() + " canales");
+                return l;
+            }
+        } catch (Exception e) {
+            why = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+        }
+        log(s.label + ": no se pudo bajar (" + why + ")");
+        if (f.exists()) {
+            List<M3u.Channel> l = Sources.parse(s, readFile(f));
+            if (!l.isEmpty()) {
+                srcStatus.put(s.id, l.size() + " canales (copia vieja: " + age(f) + "; no se pudo bajar: " + why + ")");
+                return l;
+            }
+        }
+        srcStatus.put(s.id, "no se pudo bajar: " + why);
+        return null;
+    }
+
+    private void postMerged(final int gen, final List<M3u.Channel> base, final boolean last) {
+        List<List<M3u.Channel>> extras = new ArrayList<List<M3u.Channel>>();
+        for (int i = 0; i < Sources.ALL.length; i++) {
+            List<M3u.Channel> l = extraParsed.get(Sources.ALL[i].id);
+            if (l != null && sourceOn(Sources.ALL[i])) {
+                extras.add(l);
+            }
+        }
+        final List<M3u.Channel> merged = Sources.unify(Sources.merge(base, extras));
+        handler.post(new Runnable() {
+            @Override
+            public void run() {
+                applyMerged(gen, base, merged, last);
+            }
+        });
+    }
+
+    private void applyMerged(int gen, List<M3u.Channel> base, List<M3u.Channel> merged, boolean last) {
+        if (gen != extrasGen || base != baseChannels || merged.size() == allChannels.size() && !last) {
+            return; // quedó vieja (hubo otra carga) o no cambia nada
+        }
+        setAll(merged);
+        if (waitingResume && !recents.isEmpty()) {
+            String key = recents.get(0);
+            int idx = indexOfKey(channels, key, -1);
+            int a = idx >= 0 ? -1 : indexOfKey(allChannels, key, -1);
+            if (idx >= 0 || a >= 0 || last) {
+                if (idx >= 0) {
+                    current = idx;
+                } else if (a >= 0) {
+                    useTab(Tabs.ALL, allChannels.get(a));
+                }
+                waitingResume = false;
+                handler.removeCallbacks(resumeTimeout);
+                maybeStart();
+            }
+        }
+        if (searchOpen) {
+            loadGuide(guideTab);
+        }
+        if (last) {
+            log("Canales en total: " + allChannels.size());
+            handler.removeCallbacks(epgTask);
+            handler.postDelayed(epgTask, 8000); // la guía de programación, cuando ya están todos los canales
+        }
+        if (last && announceExtras) {
+            announceExtras = false;
+            toast("Canales en total: " + allChannels.size());
+        }
+    }
+
+    private void openSources() {
+        final Sources.Source[] all = Sources.ALL;
+        final boolean[] changed = {false};
+        LinearLayout box = sheetBox();
+        sheetTitle(box, "➕  Fuentes de canales", "Se suman a la lista principal (iptv-org en español). Los repetidos se unifican.");
+        sectionLabel(box, "Listas");
+        String[] icons = {"🇦🇷", "🍿", "✅", "🇵🇹", "🌎", "🗺️"};
+        View first = null;
+        for (int i = 0; i < all.length; i++) {
+            final Sources.Source src = all[i];
+            List<M3u.Channel> l = extraParsed.get(src.id);
+            String st = srcStatus.get(src.id);
+            String detail = l != null ? l.size() + " canales" : st != null && sourceOn(src) ? st : sourceOn(src) ? "cargando…" : "apagada";
+            final android.widget.Switch sw = new android.widget.Switch(this);
+            sw.setChecked(sourceOn(src));
+            View r = row(i < icons.length ? icons[i] : "📺", src.name, detail, sw, new Runnable() {
+                @Override
+                public void run() {
+                    prefs.edit().putBoolean("src_" + src.id, sw.isChecked()).apply();
+                    changed[0] = true;
+                }
+            });
+            if (first == null) {
+                first = r;
+            }
+            addRow(box, r);
+        }
+        sheet(box, false, new Runnable() {
+            @Override
+            public void run() {
+                if (changed[0]) {
+                    toast("Cargando canales…");
+                    announceExtras = true;
+                    loadExtras(false);
+                }
+            }
+        });
+        if (isTv && first != null) {
+            first.requestFocus();
+        }
+    }
+
+    private static String readFile(File f) {
+        try {
+            if (!f.exists()) {
+                return "";
+            }
+            FileInputStream in = new FileInputStream(f);
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[16384];
+            int n;
+            while ((n = in.read(buf)) != -1) {
+                out.write(buf, 0, n);
+            }
+            in.close();
+            return out.toString("UTF-8");
+        } catch (IOException e) {
+            return "";
+        }
+    }
+
+    private static void writeFile(File f, String text) {
+        try {
+            File tmp = new File(f.getPath() + ".tmp");
+            FileOutputStream out = new FileOutputStream(tmp);
+            out.write(text.getBytes("UTF-8"));
+            out.close();
+            if (!tmp.renameTo(f)) {
+                tmp.delete();
+            }
+        } catch (IOException ignored) {
+        }
+    }
+
+    private void writeCache(String text) {
+        try {
+            FileOutputStream out = new FileOutputStream(cacheFile());
+            out.write(text.getBytes("UTF-8"));
+            out.close();
+        } catch (IOException ignored) {
+        }
+    }
+
+    private String readCache() {
+        try {
+            File f = cacheFile();
+            if (!f.exists()) {
+                return "";
+            }
+            FileInputStream in = new FileInputStream(f);
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[16384];
+            int n;
+            while ((n = in.read(buf)) != -1) {
+                out.write(buf, 0, n);
+            }
+            in.close();
+            return out.toString("UTF-8");
+        } catch (IOException e) {
+            return "";
+        }
+    }
+
+    // ------------------------------------------------------------------ cambio de canal
+
+    /** Empieza a ver el canal [index] (con vuelta al principio / final). Verifica antes de reproducir. */
+    private void go(int index) {
+        int n = channels.size();
+        if (n == 0 || !surfaceReady) {
+            started = false;
+            return;
+        }
+        started = true;
+        current = ((index % n) + n) % n;
+        final int my = ++token;
+        cancelTimers();
+        stopPlayback();
+        rendered = false;
+        triedOriginal = false;
+        reconnects = 0;
+        curPlayUrl = null;
+
+        final M3u.Channel c = channels.get(current);
+
+        if (!isOnline()) {
+            setLoading(false);
+            statusRetry = true;
+            showOsd(null, false);
+            showStatus("Sin conexión a internet.\n" + tapOrOk() + " para reintentar.");
+            return;
+        }
+
+        hideStatus();
+        handler.removeCallbacks(preloadTask);
+        if (!casting && pre != null && preFor == c) { // el siguiente ya estaba precargado: cambio instantáneo
+            adoptPreloaded(my, c);
+            prefetch();
+            return;
+        }
+        releasePre();
+        setLoading(true);
+        showOsd(skipChain > 0 ? "Buscando un canal que ande…" : "Conectando…", true);
+        tryVariant(my, c, 0);
+        prefetch();
+    }
+
+    /** Prueba las direcciones del canal desde [from]: la primera que ande se reproduce; si ninguna, el siguiente canal. */
+    private void tryVariant(final int my, final M3u.Channel c, int from) {
+        if (my != token) {
+            return;
+        }
+        final List<M3u.Channel> vs = variants(c);
+        for (int i = from; i < vs.size(); i++) {
+            final M3u.Channel v = vs.get(i);
+            int st = probe.state(v.url);
+            if (st == StreamProbe.DEAD) {
+                continue;
+            }
+            playing = v;
+            playingFor = c;
+            variantIdx = i;
+            if (i > 0) {
+                showOsd("Probando otra señal del canal (" + (i + 1) + "/" + vs.size() + ")…", true);
+            }
+            if (st == StreamProbe.ALIVE) {
+                String resolved = probe.playUrl(v.url);
+                startPlayer(my, resolved != null ? resolved : v.url);
+                return;
+            }
+            final int idx = i;
+            probe.check(v.url, v.headers, true, new StreamProbe.Callback() {
+                @Override
+                public void done(final StreamProbe.Result r) {
+                    handler.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (my != token) {
+                                return; // el usuario ya cambió de canal
+                            }
+                            if (r.alive) {
+                                startPlayer(my, r.playUrl != null ? r.playUrl : v.url);
+                            } else {
+                                tryVariant(my, c, idx + 1);
+                            }
+                        }
+                    });
+                }
+            });
+            return;
+        }
+        skipNext(my);
+    }
+
+    // ------------------------------------------------------------------ precarga del canal siguiente
+
+    private boolean metered() {
+        try {
+            ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+            return cm != null && cm.isActiveNetworkMetered();
+        } catch (Exception e) {
+            return true;
+        }
+    }
+
+    private void schedulePreload() {
+        handler.removeCallbacks(preloadTask);
+        preTries = 0;
+        handler.postDelayed(preloadTask, PRELOAD_DELAY_MS);
+    }
+
+    /** Prepara (sin mostrar) el canal al que probablemente se pase después, en la dirección en que se viene cambiando. */
+    private void startPreload() {
+        if (casting || inPip || !resumed || !rendered || channels.size() < 2 || metered()) {
+            return; // con datos móviles no se gasta de más
+        }
+        int n = channels.size();
+        M3u.Channel target = channels.get((((current + direction) % n) + n) % n);
+        if (pre != null && preFor == target) {
+            return;
+        }
+        releasePre();
+        M3u.Channel v = null;
+        String url = null;
+        for (M3u.Channel cand : variants(target)) {
+            int st = probe.state(cand.url);
+            if (st == StreamProbe.DEAD) {
+                continue;
+            }
+            if (st == StreamProbe.ALIVE) {
+                v = cand;
+                String r = probe.playUrl(cand.url);
+                url = r != null ? r : cand.url;
+            }
+            break;
+        }
+        if (url == null) { // todavía no se sabe si anda: se espera la verificación que ya está en curso
+            if (++preTries <= 4) {
+                handler.postDelayed(preloadTask, 3000);
+            }
+            return;
+        }
+        try {
+            MediaPlayer m = createPlayer();
+            pre = m;
+            preFor = target;
+            preVariant = v;
+            preUrl = url;
+            preReady = false;
+            preW = 0;
+            preH = 0;
+            if (v.headers.isEmpty()) {
+                m.setDataSource(this, Uri.parse(url));
+            } else {
+                m.setDataSource(this, Uri.parse(url), v.headers);
+            }
+            m.prepareAsync();
+            handler.postDelayed(preloadExpire, PRELOAD_MAX_AGE_MS);
+        } catch (Exception e) {
+            releasePre();
+        }
+    }
+
+    private void releasePre() {
+        handler.removeCallbacks(preloadExpire);
+        if (pre != null) {
+            try {
+                pre.release();
+            } catch (Exception ignored) {
+            }
+            pre = null;
+        }
+        preFor = null;
+        preVariant = null;
+        preReady = false;
+    }
+
+    /** Usa el reproductor precargado como el principal. */
+    private void adoptPreloaded(int my, M3u.Channel c) {
+        log("Cambio instantáneo (precargado): " + c.name);
+        MediaPlayer m = pre;
+        boolean ready = preReady;
+        handler.removeCallbacks(preloadExpire);
+        playing = preVariant;
+        playingFor = c;
+        variantIdx = Math.max(0, variants(c).indexOf(preVariant));
+        curPlayUrl = preUrl;
+        int w = preW;
+        int h = preH;
+        pre = null;
+        preFor = null;
+        preVariant = null;
+        preReady = false;
+        if (mp != null) {
+            try {
+                mp.release();
+            } catch (Exception ignored) {
+            }
+        }
+        mp = m;
+        setLoading(!ready);
+        showOsd(null, !ready);
+        try {
+            mp.setDisplay(surface.getHolder());
+            if (w > 0 && h > 0) {
+                videoW = w;
+                videoH = h;
+                surface.setVideoSize(w, h);
+            }
+            if (ready) {
+                mp.start();
+                handler.postDelayed(renderTimeoutTask, RENDER_TIMEOUT_MS);
+            } else {
+                handler.postDelayed(prepareTimeoutTask, PREPARE_TIMEOUT_MS);
+            }
+        } catch (Exception e) {
+            releasePlayer();
+            setLoading(true);
+            tryVariant(my, c, 0);
+        }
+    }
+
+    /** El canal actual no sirve: pasa al siguiente en la misma dirección en que venía el usuario. */
+    private void skipNext(final int my) {
+        if (my != token) {
+            return;
+        }
+        skipChain++;
+        if (skipChain >= MAX_SKIPS) {
+            stopPlayback();
+            setLoading(false);
+            statusRetry = true;
+            showStatus("Varios canales seguidos sin señal.\n"
+                    + (isTv ? "Cambiá de canal o apretá OK" : "Deslizá o tocá") + " para seguir probando.");
+            return;
+        }
+        if (probe.looksOffline()) {
+            setLoading(false);
+            statusRetry = true;
+            showStatus("Parece que no hay conexión a internet.\n" + tapOrOk() + " para reintentar.");
+            return;
+        }
+        showOsd("Sin señal, probando el siguiente…", true);
+        handler.post(new Runnable() {
+            @Override
+            public void run() {
+                if (my == token) {
+                    go(current + direction);
+                }
+            }
+        });
+    }
+
+    private void prefetch() {
+        if (probe.looksOffline()) {
+            return;
+        }
+        int n = channels.size();
+        for (int k = 1; k <= PREFETCH_AHEAD; k++) {
+            M3u.Channel c = channels.get((((current + direction * k) % n) + n) % n);
+            probe.check(c.url, c.headers, false, null);
+        }
+        for (int k = 1; k <= PREFETCH_BEHIND; k++) {
+            M3u.Channel c = channels.get((((current - direction * k) % n) + n) % n);
+            probe.check(c.url, c.headers, false, null);
+        }
+    }
+
+    // ------------------------------------------------------------------ reproductor
+
+    private void ensurePlayer() {
+        if (mp == null) {
+            mp = createPlayer();
+        }
+    }
+
+    /** Un reproductor con todos los avisos conectados (sirve para el principal y para el precargado). */
+    private MediaPlayer createPlayer() {
+        final MediaPlayer p = new MediaPlayer();
+        p.setAudioAttributes(new AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
+                .build());
+        p.setOnPreparedListener(new MediaPlayer.OnPreparedListener() {
+            @Override
+            public void onPrepared(MediaPlayer m) {
+                if (m == pre) {
+                    preReady = true;
+                    return;
+                }
+                if (m != MainActivity.this.mp) {
+                    return;
+                }
+                handler.removeCallbacks(prepareTimeoutTask);
+                try {
+                    m.start();
+                } catch (Exception e) {
+                    onPlayerFailure();
+                    return;
+                }
+                handler.postDelayed(renderTimeoutTask, RENDER_TIMEOUT_MS);
+            }
+        });
+        p.setOnInfoListener(new MediaPlayer.OnInfoListener() {
+            @Override
+            public boolean onInfo(MediaPlayer m, int what, int extra) {
+                if (m != MainActivity.this.mp) {
+                    return true;
+                }
+                if (what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) {
+                    onRendered();
+                } else if (what == MediaPlayer.MEDIA_INFO_BUFFERING_START) {
+                    bufferStartPos = playbackPosition();
+                    if (rendered) {
+                        setLoading(true);
+                    }
+                    handler.removeCallbacks(bufferTimeoutTask);
+                    handler.postDelayed(bufferTimeoutTask, BUFFER_TIMEOUT_MS);
+                } else if (what == MediaPlayer.MEDIA_INFO_BUFFERING_END) {
+                    handler.removeCallbacks(bufferTimeoutTask);
+                    if (rendered) {
+                        setLoading(false);
+                    }
+                }
+                return true;
+            }
+        });
+        p.setOnVideoSizeChangedListener(new MediaPlayer.OnVideoSizeChangedListener() {
+            @Override
+            public void onVideoSizeChanged(MediaPlayer m, int width, int height) {
+                if (m == pre) {
+                    preW = width;
+                    preH = height;
+                    return;
+                }
+                if (m != MainActivity.this.mp) {
+                    return;
+                }
+                videoW = width;
+                videoH = height;
+                surface.setVideoSize(width, height);
+            }
+        });
+        p.setOnErrorListener(new MediaPlayer.OnErrorListener() {
+            @Override
+            public boolean onError(MediaPlayer m, int what, int extra) {
+                if (m == pre) {
+                    final MediaPlayer bad = m;
+                    handler.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (pre == bad) { // si ya se adoptó como principal, lo maneja onPlayerFailure
+                                releasePre();
+                            }
+                        }
+                    });
+                } else if (m == MainActivity.this.mp) {
+                    lastPlayerError = "código " + what + "/" + extra;
+                    onPlayerFailure();
+                }
+                return true;
+            }
+        });
+        p.setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
+            @Override
+            public void onCompletion(MediaPlayer m) {
+                // En vivo no debería terminar nunca: se trata como un corte.
+                if (m == MainActivity.this.mp) {
+                    onPlayerFailure();
+                }
+            }
+        });
+        return p;
+    }
+
+    private void startPlayer(int my, String playUrl) {
+        if (my != token) {
+            return;
+        }
+        if (casting) {
+            castChannel(my);
+            return;
+        }
+        if (!surfaceReady) {
+            return;
+        }
+        curPlayUrl = playUrl;
+        M3u.Channel c = playing != null && playingFor == channels.get(current) ? playing : channels.get(current);
+        try {
+            ensurePlayer();
+            mp.reset();
+            mp.setDisplay(surface.getHolder());
+            if (c.headers.isEmpty()) {
+                mp.setDataSource(this, Uri.parse(playUrl));
+            } else {
+                mp.setDataSource(this, Uri.parse(playUrl), c.headers);
+            }
+            mp.prepareAsync();
+        } catch (Exception e) {
+            releasePlayer(); // se vuelve a crear en el próximo intento
+            onPlayerFailure();
+            return;
+        }
+        handler.removeCallbacks(prepareTimeoutTask);
+        handler.postDelayed(prepareTimeoutTask, PREPARE_TIMEOUT_MS);
+    }
+
+    /** Llegó la primera imagen: el canal funciona. */
+    private void onRendered() {
+        if (rendered) {
+            return;
+        }
+        rendered = true;
+        reconnects = 0;
+        skipChain = 0;
+        playerFailStreak = 0;
+        handler.removeCallbacks(prepareTimeoutTask);
+        handler.removeCallbacks(renderTimeoutTask);
+        setLoading(false);
+        hideStatus();
+        statusRetry = false;
+        if (current < channels.size()) {
+            M3u.Channel ch = channels.get(current);
+            M3u.Channel c = playing != null && playingFor == ch ? playing : ch;
+            probe.markAlive(c.url, curPlayUrl != null ? curPlayUrl : c.url);
+            addRecent(ch);
+            String k = Sources.keyOf(ch);
+            if (!k.equals(lastRenderedKey)) {
+                if (lastRenderedKey != null) {
+                    prevKey = lastRenderedKey;
+                }
+                lastRenderedKey = k;
+            }
+        }
+        schedulePreload();
+        String hint = null;
+        if (!hintShown && !isTv) {
+            hintShown = true;
+            hint = "Deslizá ← → para cambiar de canal  ·  Lupa: guía con pestañas  ·  Menú: arriba a la izquierda";
+        }
+        showOsd(hint, false);
+    }
+
+    /** El reproductor falló o se cortó: reintenta con cuidado y, si no hay caso, salta al siguiente. */
+    private void onPlayerFailure() {
+        cancelTimers();
+        if (channels.isEmpty()) {
+            return;
+        }
+        final int my = token;
+        boolean wasRendered = rendered;
+        rendered = false;
+        if (!wasRendered) {
+            playerFailStreak++;
+        }
+        stopPlayback();
+        final M3u.Channel ch = channels.get(current);
+        M3u.Channel c = playing != null && playingFor == ch ? playing : ch;
+
+        if (wasRendered && reconnects < 2) {
+            // Estaba andando y se cortó: reconectar al mismo canal
+            reconnects++;
+            setLoading(true);
+            showOsd("Reconectando…", true);
+            startPlayer(my, curPlayUrl != null ? curPlayUrl : c.url);
+            return;
+        }
+        if (!wasRendered && !triedOriginal && curPlayUrl != null && !curPlayUrl.equals(c.url)) {
+            // Falló la variante elegida: probar con la URL original del canal
+            triedOriginal = true;
+            startPlayer(my, c.url);
+            return;
+        }
+        log("No anduvo: " + ch.name + (lastPlayerError.length() > 0 ? " (" + lastPlayerError + ")" : ""));
+        if (playerFailStreak <= MAX_PLAYER_FAILS_TO_BLAME_CHANNEL) {
+            probe.markDead(c.url); // si fallan muchos seguidos, es más probable que sea el equipo: no ensuciar la memoria
+        }
+        int from = playingFor == ch ? variantIdx + 1 : 1;
+        if (from < variants(ch).size()) {
+            setLoading(true);
+            triedOriginal = false;
+            reconnects = 0;
+            tryVariant(my, ch, from); // otra señal del mismo canal antes de pasar al siguiente
+        } else {
+            skipNext(my);
+        }
+    }
+
+    private int playbackPosition() {
+        try {
+            return mp == null ? 0 : mp.getCurrentPosition();
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    private void stopPlayback() {
+        if (mp != null) {
+            try {
+                mp.reset();
+            } catch (Exception e) {
+                releasePlayer();
+            }
+        }
+    }
+
+    private void releasePlayer() {
+        cancelTimers();
+        handler.removeCallbacks(preloadTask);
+        releasePre();
+        if (mp != null) {
+            try {
+                mp.release();
+            } catch (Exception ignored) {
+            }
+            mp = null;
+        }
+    }
+
+    private void cancelTimers() {
+        handler.removeCallbacks(castLoadTimeoutTask);
+        handler.removeCallbacks(prepareTimeoutTask);
+        handler.removeCallbacks(renderTimeoutTask);
+        handler.removeCallbacks(bufferTimeoutTask);
+    }
+
+    private boolean isOnline() {
+        try {
+            ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+            NetworkInfo ni = cm == null ? null : cm.getActiveNetworkInfo();
+            return ni != null && ni.isConnected();
+        } catch (Exception e) {
+            return true; // si no se puede saber, se intenta igual
+        }
+    }
+
+    // ------------------------------------------------------------------ búsqueda
+
+    private LinearLayout buildSearchPanel() {
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setBackgroundColor(Color.parseColor("#F513161C"));
+        panel.setClickable(true); // que los toques no pasen al video de atrás
+        panel.setVisibility(View.GONE);
+
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setPadding(dp(14), dp(8), dp(4), dp(8));
+
+        searchBox = new EditText(this);
+        searchBox.setHint("Buscar canal…");
+        searchBox.setHintTextColor(Color.argb(140, 255, 255, 255));
+        searchBox.setTextColor(Color.WHITE);
+        searchBox.setTextSize(18);
+        searchBox.setSingleLine(true);
+        searchBox.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        searchBox.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
+        searchBox.setOnEditorActionListener(new TextView.OnEditorActionListener() {
+            @Override
+            public boolean onEditorAction(TextView v, int actionId, KeyEvent event) {
+                hideKeyboard();
+                return true;
+            }
+        });
+        searchBox.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+            }
+
+            @Override
+            public void afterTextChanged(Editable s) {
+                filter(s.toString());
+            }
+        });
+        bar.addView(searchBox, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView close = new TextView(this);
+        close.setText("✕");
+        close.setTextColor(Color.WHITE);
+        close.setTextSize(22);
+        close.setPadding(dp(16), dp(8), dp(16), dp(8));
+        close.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                closeSearch();
+            }
+        });
+        bar.addView(close);
+        panel.addView(bar);
+
+        // pestañas
+        HorizontalScrollView tabsScroll = new HorizontalScrollView(this);
+        tabsScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout tabsRow = new LinearLayout(this);
+        tabsRow.setOrientation(LinearLayout.HORIZONTAL);
+        tabsRow.setPadding(dp(10), 0, dp(10), dp(6));
+        tabViews = new TextView[Tabs.NAMES.length];
+        for (int o = 0; o < Tabs.ORDER.length; o++) {
+            final int tab = Tabs.ORDER[o];
+            final int i = tab;
+            TextView t = new TextView(this);
+            t.setText(Tabs.ICONS[i] + "  " + Tabs.NAMES[i]);
+            t.setTextSize(isTv ? 20 : 16);
+            t.setPadding(dp(14), dp(9), dp(14), dp(9));
+            t.setClickable(true);
+            t.setFocusable(true);
+            t.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    loadGuide(tab);
+                }
+            });
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            tlp.rightMargin = dp(6);
+            tabsRow.addView(t, tlp);
+            tabViews[i] = t;
+        }
+        tabsScroll.addView(tabsRow);
+        panel.addView(tabsScroll);
+
+        LinearLayout chips = new LinearLayout(this);
+        chips.setOrientation(LinearLayout.HORIZONTAL);
+        chips.setPadding(dp(14), 0, dp(14), dp(8));
+        countryChip = makeChip(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                pickCountry();
+            }
+        });
+        categoryChip = makeChip(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                pickCategory();
+            }
+        });
+        LinearLayout.LayoutParams chipLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        chipLp.rightMargin = dp(8);
+        chips.addView(countryChip, chipLp);
+        chips.addView(categoryChip, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        panel.addView(chips);
+        updateChips();
+
+        adapter = new GuideAdapter();
+        FrameLayout gridBox = new FrameLayout(this);
+        grid = new GridView(this);
+        grid.setAdapter(adapter);
+        grid.setNumColumns(GridView.AUTO_FIT);
+        grid.setColumnWidth(dp(isTv ? 150 : 104));
+        grid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);
+        grid.setHorizontalSpacing(dp(8));
+        grid.setVerticalSpacing(dp(8));
+        grid.setPadding(dp(10), dp(4), dp(10), dp(10));
+        grid.setClipToPadding(false);
+        grid.setSelector(new ColorDrawable(Color.argb(120, 70, 150, 255)));
+        grid.setDrawSelectorOnTop(true);
+        grid.setOnItemClickListener(new AdapterView.OnItemClickListener() {
+            @Override
+            public void onItemClick(AdapterView<?> parent, View view, int position, long id) {
+                playFromGuide(adapter.items.get(position));
+            }
+        });
+        grid.setOnItemLongClickListener(new AdapterView.OnItemLongClickListener() {
+            @Override
+            public boolean onItemLongClick(AdapterView<?> parent, View view, int position, long id) {
+                toggleFavorite(adapter.items.get(position));
+                adapter.notifyDataSetChanged();
+                return true;
+            }
+        });
+        gridBox.addView(grid, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        guideEmpty = new TextView(this);
+        guideEmpty.setTextColor(Color.argb(170, 255, 255, 255));
+        guideEmpty.setTextSize(isTv ? 20 : 16);
+        guideEmpty.setGravity(Gravity.CENTER);
+        guideEmpty.setPadding(dp(30), 0, dp(30), 0);
+        guideEmpty.setVisibility(View.GONE);
+        gridBox.addView(guideEmpty, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+        panel.addView(gridBox, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        return panel;
+    }
+
+    /** Muestra en la guía los canales de la pestaña [tab] (con la búsqueda y los filtros que haya). */
+    private void loadGuide(int tab) {
+        guideTab = tab;
+        guideList = Tabs.build(tab, allChannels, favorites, recents);
+        scanList(guideList);
+        guideNorm = new String[guideList.size()];
+        for (int i = 0; i < guideNorm.length; i++) {
+            guideNorm[i] = ChannelOrder.norm(guideList.get(i).name);
+        }
+        for (int i = 0; i < tabViews.length; i++) {
+            boolean on = i == tab;
+            tabViews[i].setTextColor(on ? Color.BLACK : Color.WHITE);
+            tabViews[i].setBackground(on ? round(ACCENT, 20) : pressable(TILE, 20));
+            tabViews[i].setTypeface(on ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+        }
+        refilter();
+    }
+
+    /** Elegido en la guía: se mira y el cambio de canal pasa a recorrer esa pestaña. */
+    private void playFromGuide(M3u.Channel c) {
+        for (M3u.Channel v : variants(c)) {
+            probe.forget(v.url); // lo eligió a mano: que se pruebe de nuevo
+        }
+        closeSearch();
+        useTab(guideTab, c);
+        if (channels.isEmpty() || channels.get(current) != c) {
+            useTab(Tabs.ALL, c); // por si quedó fuera de la pestaña (por ejemplo, se acaba de quitar de favoritos)
+        }
+        direction = 1;
+        skipChain = 0;
+        statusRetry = false;
+        hideStatus();
+        go(current);
+    }
+
+    private void openSearch() {
+        if (allChannels.isEmpty()) {
+            return;
+        }
+        searchOpen = true;
+        // Con las barras del sistema visibles el teclado achica la grilla en vez de taparla
+        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_VISIBLE);
+        getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+                | WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN);
+        searchBox.setText("");
+        loadGuide(activeTab);
+        searchPanel.setVisibility(View.VISIBLE);
+        handler.removeCallbacks(gridRefresh);
+        handler.postDelayed(gridRefresh, 3000);
+        // se para en el canal que se está mirando
+        int pos = channels.isEmpty() ? -1 : adapter.items.indexOf(channels.get(current));
+        if (pos >= 0) {
+            grid.setSelection(pos);
+        }
+        grid.requestFocus();
+    }
+
+    private void closeSearch() {
+        if (!searchOpen) {
+            return;
+        }
+        searchOpen = false;
+        handler.removeCallbacks(gridRefresh);
+        hideKeyboard();
+        searchPanel.setVisibility(View.GONE);
+        applyImmersive();
+    }
+
+    private void hideKeyboard() {
+        InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+        if (imm != null) {
+            imm.hideSoftInputFromWindow(searchBox.getWindowToken(), 0);
+        }
+    }
+
+    /** Muestra los canales cuyo nombre contiene todas las palabras escritas (sin importar tildes ni mayúsculas). */
+    private void filter(String query) {
+        String q = ChannelOrder.norm(query);
+        String[] tokens = q.length() == 0 ? new String[0] : q.split(" ");
+        List<M3u.Channel> found = new ArrayList<M3u.Channel>();
+        List<M3u.Channel> deadOnes = new ArrayList<M3u.Channel>();
+        boolean hide = hideDead() && guideTab != Tabs.FAVORITES && guideTab != Tabs.RECENT;
+        M3u.Channel watching = channels.isEmpty() ? null : channels.get(current);
+        for (int i = 0; i < guideNorm.length; i++) {
+            M3u.Channel ch = guideList.get(i);
+            if (filterCountry != null && !filterCountry.equals(ch.country)) {
+                continue;
+            }
+            if (filterCategory != null && !Labels.hasCategory(ch.categories, filterCategory)) {
+                continue;
+            }
+            boolean all = true;
+            for (int t = 0; t < tokens.length; t++) {
+                if (guideNorm[i].indexOf(tokens[t]) < 0) {
+                    all = false;
+                    break;
+                }
+            }
+            if (all) {
+                if (ch != watching && guideTab != Tabs.FAVORITES && guideTab != Tabs.RECENT && isDead(ch)) {
+                    if (!hide) {
+                        deadOnes.add(ch); // al final
+                    }
+                } else {
+                    found.add(ch);
+                }
+            }
+        }
+        found.addAll(deadOnes);
+        adapter.set(found);
+        if (found.isEmpty()) {
+            guideEmpty.setText(guideTab == Tabs.FAVORITES && guideList.isEmpty()
+                    ? "Todavía no hay favoritos.\nMantené apretado un canal para agregarlo."
+                    : guideTab == Tabs.RECENT && guideList.isEmpty() ? "Todavía no miraste ningún canal."
+                    : "No hay canales con esa búsqueda o filtro.");
+            guideEmpty.setVisibility(View.VISIBLE);
+        } else {
+            guideEmpty.setVisibility(View.GONE);
+        }
+    }
+
+    private TextView makeChip(View.OnClickListener l) {
+        TextView t = new TextView(this);
+        t.setTextColor(Color.WHITE);
+        t.setTextSize(isTv ? 18 : 15);
+        t.setSingleLine(true);
+        t.setGravity(Gravity.CENTER);
+        t.setBackground(pressable(TILE, 20));
+        t.setPadding(dp(12), dp(9), dp(12), dp(9));
+        t.setClickable(true);
+        t.setFocusable(true);
+        t.setOnClickListener(l);
+        return t;
+    }
+
+    private void updateChips() {
+        countryChip.setText("🌐  " + (filterCountry == null ? "Todos los países" : Labels.country(filterCountry)) + "  ▾");
+        categoryChip.setText("🏷️  " + (filterCategory == null ? "Todas las categorías" : Labels.category(filterCategory)) + "  ▾");
+        countryChip.setTextColor(filterCountry == null ? Color.WHITE : ACCENT);
+        categoryChip.setTextColor(filterCategory == null ? Color.WHITE : ACCENT);
+    }
+
+    private void refilter() {
+        updateChips();
+        filter(searchBox.getText().toString());
+    }
+
+    /** Lista de países de la lista de canales (con cuántos canales tiene cada uno) para elegir uno. */
+    private void pickCountry() {
+        final Map<String, Integer> counts = new HashMap<String, Integer>();
+        for (int i = 0; i < guideList.size(); i++) {
+            String c = guideList.get(i).country;
+            Integer n = counts.get(c);
+            counts.put(c, n == null ? 1 : n + 1);
+        }
+        final List<String> codes = new ArrayList<String>(counts.keySet());
+        Collections.sort(codes, new Comparator<String>() {
+            @Override
+            public int compare(String a, String b) {
+                if (a.equals(b)) {
+                    return 0;
+                }
+                if (a.equals("ar")) {
+                    return -1; // Argentina primero
+                }
+                if (b.equals("ar")) {
+                    return 1;
+                }
+                if (a.length() == 0) {
+                    return 1; // "sin país" al final
+                }
+                if (b.length() == 0) {
+                    return -1;
+                }
+                return Labels.country(a).compareToIgnoreCase(Labels.country(b));
+            }
+        });
+        String[] items = new String[codes.size() + 1];
+        items[0] = "Todos los países (" + guideList.size() + ")";
+        for (int i = 0; i < codes.size(); i++) {
+            items[i + 1] = Labels.country(codes.get(i)) + " (" + counts.get(codes.get(i)) + ")";
+        }
+        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                .setTitle("País del canal")
+                .setItems(items, new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        filterCountry = which == 0 ? null : codes.get(which - 1);
+                        refilter();
+                    }
+                })
+                .show();
+    }
+
+    /** Lo mismo con las categorías (un canal puede tener varias: "News;Sports"). */
+    private void pickCategory() {
+        final Map<String, Integer> counts = new HashMap<String, Integer>();
+        for (int i = 0; i < guideList.size(); i++) {
+            String all = guideList.get(i).categories.trim();
+            if (all.length() == 0 || all.equalsIgnoreCase("undefined")) {
+                Integer n = counts.get("");
+                counts.put("", n == null ? 1 : n + 1);
+                continue;
+            }
+            for (String part : all.split(";")) {
+                String k = part.trim();
+                if (k.length() > 0) {
+                    Integer n = counts.get(k);
+                    counts.put(k, n == null ? 1 : n + 1);
+                }
+            }
+        }
+        final List<String> cats = new ArrayList<String>(counts.keySet());
+        Collections.sort(cats, new Comparator<String>() {
+            @Override
+            public int compare(String a, String b) {
+                if (a.length() == 0) {
+                    return b.length() == 0 ? 0 : 1; // "sin categoría" al final
+                }
+                if (b.length() == 0) {
+                    return -1;
+                }
+                return Labels.category(a).compareToIgnoreCase(Labels.category(b));
+            }
+        });
+        String[] items = new String[cats.size() + 1];
+        items[0] = "Todas las categorías (" + guideList.size() + ")";
+        for (int i = 0; i < cats.size(); i++) {
+            items[i + 1] = Labels.category(cats.get(i)) + " (" + counts.get(cats.get(i)) + ")";
+        }
+        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                .setTitle("Categoría del canal")
+                .setItems(items, new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        filterCategory = which == 0 ? null : cats.get(which - 1);
+                        refilter();
+                    }
+                })
+                .show();
+    }
+
+    private final class GuideAdapter extends BaseAdapter {
+        List<M3u.Channel> items = new ArrayList<M3u.Channel>();
+
+        void set(List<M3u.Channel> l) {
+            items = l;
+            notifyDataSetChanged();
+        }
+
+        @Override
+        public int getCount() {
+            return items.size();
+        }
+
+        @Override
+        public Object getItem(int position) {
+            return items.get(position);
+        }
+
+        @Override
+        public long getItemId(int position) {
+            return position;
+        }
+
+        @Override
+        public View getView(int position, View convertView, ViewGroup parent) {
+            Cell cell;
+            if (convertView != null && convertView.getTag() instanceof Cell) {
+                cell = (Cell) convertView.getTag();
+            } else {
+                cell = new Cell();
+            }
+            M3u.Channel c = items.get(position);
+            boolean dead = true;
+            for (M3u.Channel v : variants(c)) {
+                if (probe.state(v.url) != StreamProbe.DEAD) {
+                    dead = false;
+                    break;
+                }
+            }
+            boolean now = !channels.isEmpty() && channels.get(current) == c;
+            cell.name.setText((isFavorite(c) ? "★ " : "") + c.name);
+            cell.name.setTextColor(now ? ACCENT : dead ? Color.argb(110, 255, 255, 255) : Color.WHITE);
+            StringBuilder sub = new StringBuilder();
+            if (c.country.length() > 0) {
+                sub.append(c.country.toUpperCase());
+            }
+            if (dead) {
+                sub.append(sub.length() > 0 ? " · " : "").append("sin señal");
+            } else if (now) {
+                sub.append(sub.length() > 0 ? " · " : "").append("viendo");
+            }
+            cell.sub.setText(sub.toString());
+            Epg.Prog[] nn = Epg.nowNext(progsOf(c), System.currentTimeMillis());
+            cell.now.setText(nn[0] != null ? "▶ " + nn[0].title : "");
+            cell.now.setVisibility(nn[0] != null ? View.VISIBLE : View.GONE);
+            cell.initials.setText(initials(c.name));
+            logos.load(c.logo, cell.logo);
+            cell.root.setAlpha(dead ? 0.55f : 1f);
+            return cell.root;
+        }
+    }
+
+    /** Una casilla de la grilla: logo (o iniciales si no hay) + nombre + país / estado. */
+    private final class Cell {
+        final LinearLayout root;
+        final ImageView logo;
+        final TextView initials;
+        final TextView name;
+        final TextView sub;
+        final TextView now;
+
+        Cell() {
+            root = new LinearLayout(MainActivity.this);
+            root.setOrientation(LinearLayout.VERTICAL);
+            root.setBackground(round(Color.rgb(30, 35, 44), 12));
+            root.setPadding(dp(6), dp(6), dp(6), dp(6));
+            FrameLayout box = new FrameLayout(MainActivity.this);
+            box.setBackground(round(Color.rgb(40, 46, 57), 9));
+            initials = new TextView(MainActivity.this);
+            initials.setTextColor(Color.argb(150, 255, 255, 255));
+            initials.setTextSize(isTv ? 24 : 20);
+            initials.setTypeface(Typeface.DEFAULT_BOLD);
+            initials.setGravity(Gravity.CENTER);
+            box.addView(initials, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            logo = new ImageView(MainActivity.this);
+            logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            logo.setPadding(dp(6), dp(6), dp(6), dp(6));
+            logo.setBackgroundColor(Color.TRANSPARENT);
+            box.addView(logo, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            root.addView(box, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(isTv ? 72 : 58)));
+            name = new TextView(MainActivity.this);
+            name.setTextSize(isTv ? 16 : 13);
+            name.setMaxLines(2);
+            name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            name.setPadding(0, dp(4), 0, 0);
+            root.addView(name);
+            sub = new TextView(MainActivity.this);
+            sub.setTextSize(isTv ? 13 : 11);
+            sub.setTextColor(Color.argb(150, 255, 255, 255));
+            sub.setSingleLine(true);
+            root.addView(sub);
+            now = new TextView(MainActivity.this);
+            now.setTextSize(isTv ? 13 : 11);
+            now.setTextColor(Color.rgb(150, 205, 255));
+            now.setSingleLine(true);
+            now.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            root.addView(now);
+            root.setTag(this);
+        }
+    }
+
+    private static String initials(String name) {
+        String n = ChannelOrder.norm(name);
+        StringBuilder b = new StringBuilder();
+        for (String w : n.split(" ")) {
+            if (w.length() > 0 && b.length() < 3) {
+                b.append(Character.toUpperCase(w.charAt(0)));
+            }
+        }
+        return b.toString();
+    }
+
+    // ------------------------------------------------------------------ menú
+
+    private static final int M_SEARCH = 1;
+    private static final int M_PIP = 2;
+    private static final int M_PIP_AUTO = 3;
+    private static final int M_CAST = 4;
+    private static final int M_REFRESH = 5;
+    private static final int M_RETRY_DEAD = 6;
+    private static final int M_SOURCES = 7;
+    private static final int M_FAV = 8;
+    private static final int M_SCHEDULE = 9;
+    private static final int M_PREV = 10;
+    private static final int M_SLEEP = 11;
+    private static final int M_HIDE_DEAD = 12;
+    private static final int M_RESUME = 13;
+    private static final int M_DIAG = 14;
+    private static final int M_SETTINGS = 15;
+
+    // ------------------------------------------------------------------ estilo
+
+    /** Celeste (de la bandera) para lo elegido / resaltado. */
+    private static final int ACCENT = Color.rgb(108, 180, 238);
+    private static final int SHEET = Color.rgb(24, 28, 35);
+    private static final int TILE = Color.rgb(38, 44, 55);
+
+    private android.graphics.drawable.GradientDrawable round(int color, int radiusDp) {
+        android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
+        g.setColor(color);
+        g.setCornerRadius(dp(radiusDp));
+        return g;
+    }
+
+    /** Fondo redondeado que se aclara al tocar y se marca en celeste con el control remoto. */
+    private android.graphics.drawable.StateListDrawable pressable(int color, int radiusDp) {
+        android.graphics.drawable.StateListDrawable st = new android.graphics.drawable.StateListDrawable();
+        android.graphics.drawable.GradientDrawable pressed = round(Color.rgb(Math.min(255, Color.red(color) + 30),
+                Math.min(255, Color.green(color) + 30), Math.min(255, Color.blue(color) + 34)), radiusDp);
+        android.graphics.drawable.GradientDrawable focused = round(Color.rgb(Math.min(255, Color.red(color) + 18),
+                Math.min(255, Color.green(color) + 22), Math.min(255, Color.blue(color) + 30)), radiusDp);
+        focused.setStroke(dp(2), ACCENT);
+        st.addState(new int[] {android.R.attr.state_pressed}, pressed);
+        st.addState(new int[] {android.R.attr.state_focused}, focused);
+        st.addState(new int[] {}, round(color, radiusDp));
+        return st;
+    }
+
+    /** Panel con estilo propio: abajo en el celular (como una hoja que sube), al centro en la TV. */
+    private android.app.Dialog sheet(View content, final boolean isMainMenu) {
+        return sheet(content, isMainMenu, null);
+    }
+
+    private android.app.Dialog sheet(View content, final boolean isMainMenu, final Runnable onClose) {
+        final android.app.Dialog d = new android.app.Dialog(this);
+        d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+        android.widget.ScrollView sv = new android.widget.ScrollView(this);
+        sv.setFillViewport(true);
+        sv.addView(content);
+        content.setBackground(round(SHEET, 22));
+        d.setContentView(sv);
+        d.setOnDismissListener(new DialogInterface.OnDismissListener() {
+            @Override
+            public void onDismiss(DialogInterface dialog) {
+                if (isMainMenu) {
+                    menuOpen = false;
+                }
+                if (onClose != null) {
+                    onClose.run();
+                }
+                if (!searchOpen) {
+                    applyImmersive();
+                }
+            }
+        });
+        android.view.Window w = d.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            w.setDimAmount(0.55f);
+        }
+        d.show();
+        if (w != null) {
+            if (isTv) {
+                w.setLayout(dp(640), ViewGroup.LayoutParams.WRAP_CONTENT);
+                w.setGravity(Gravity.CENTER);
+            } else {
+                w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                w.setGravity(Gravity.BOTTOM);
+            }
+        }
+        return d;
+    }
+
+    private LinearLayout sheetBox() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(18), dp(10), dp(18), dp(18));
+        if (!isTv) { // la "manija" de la hoja
+            View grip = new View(this);
+            grip.setBackground(round(Color.argb(90, 255, 255, 255), 3));
+            LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(dp(40), dp(5));
+            glp.gravity = Gravity.CENTER_HORIZONTAL;
+            glp.bottomMargin = dp(12);
+            box.addView(grip, glp);
+        } else {
+            box.setPadding(dp(22), dp(20), dp(22), dp(20));
+        }
+        return box;
+    }
+
+    private void sheetTitle(LinearLayout box, String title, String sub) {
+        TextView t = new TextView(this);
+        t.setText(title);
+        t.setTextColor(Color.WHITE);
+        t.setTextSize(isTv ? 24 : 20);
+        t.setTypeface(Typeface.DEFAULT_BOLD);
+        box.addView(t);
+        if (sub != null && sub.length() > 0) {
+            TextView st = new TextView(this);
+            st.setText(sub);
+            st.setTextColor(Color.argb(170, 255, 255, 255));
+            st.setTextSize(isTv ? 16 : 13);
+            st.setMaxLines(3);
+            st.setPadding(0, dp(4), 0, 0);
+            box.addView(st);
+        }
+    }
+
+    private void sectionLabel(LinearLayout box, String text) {
+        TextView t = new TextView(this);
+        t.setText(text.toUpperCase());
+        t.setTextColor(Color.argb(120, 255, 255, 255));
+        t.setTextSize(isTv ? 13 : 11);
+        t.setLetterSpacing(0.12f);
+        t.setPadding(dp(4), dp(18), 0, dp(8));
+        box.addView(t);
+    }
+
+    /** Un botón grande con ícono (para lo que más se usa). */
+    private View tile(String icon, String label, boolean enabled, final Runnable action) {
+        LinearLayout t = new LinearLayout(this);
+        t.setOrientation(LinearLayout.VERTICAL);
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(dp(4), dp(12), dp(4), dp(10));
+        t.setBackground(pressable(TILE, 16));
+        TextView ic = new TextView(this);
+        ic.setText(icon);
+        ic.setTextSize(isTv ? 30 : 26);
+        ic.setGravity(Gravity.CENTER);
+        t.addView(ic);
+        TextView lb = new TextView(this);
+        lb.setText(label);
+        lb.setTextColor(Color.WHITE);
+        lb.setTextSize(isTv ? 14 : 12);
+        lb.setGravity(Gravity.CENTER);
+        lb.setMaxLines(2);
+        lb.setPadding(0, dp(6), 0, 0);
+        t.addView(lb);
+        t.setFocusable(enabled);
+        t.setClickable(enabled);
+        t.setAlpha(enabled ? 1f : 0.35f);
+        if (enabled) {
+            t.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    action.run();
+                }
+            });
+        }
+        return t;
+    }
+
+    private void tileGrid(LinearLayout box, List<View> tiles) {
+        int cols = 4;
+        LinearLayout row = null;
+        for (int i = 0; i < tiles.size(); i++) {
+            if (i % cols == 0) {
+                row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                rlp.bottomMargin = dp(8);
+                box.addView(row, rlp);
+            }
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+            lp.rightMargin = i % cols == cols - 1 ? 0 : dp(8);
+            row.addView(tiles.get(i), lp);
+        }
+        int rest = tiles.size() % cols;
+        if (rest != 0 && row != null) { // casilleros vacíos para que todos midan lo mismo
+            for (int k = rest; k < cols; k++) {
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, 1, 1f);
+                lp.rightMargin = k == cols - 1 ? 0 : dp(8);
+                row.addView(new View(this), lp);
+            }
+        }
+    }
+
+    /** Una fila: ícono, texto, detalle a la derecha (o un interruptor). */
+    private View row(String icon, String label, String detail, final android.widget.Switch sw, final Runnable action) {
+        LinearLayout r = new LinearLayout(this);
+        r.setOrientation(LinearLayout.HORIZONTAL);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setPadding(dp(14), dp(isTv ? 14 : 12), dp(14), dp(isTv ? 14 : 12));
+        r.setBackground(pressable(TILE, 14));
+        TextView ic = new TextView(this);
+        ic.setText(icon);
+        ic.setTextSize(isTv ? 22 : 19);
+        ic.setGravity(Gravity.CENTER);
+        r.addView(ic, new LinearLayout.LayoutParams(dp(isTv ? 40 : 34), ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        texts.setPadding(dp(10), 0, dp(8), 0);
+        TextView lb = new TextView(this);
+        lb.setText(label);
+        lb.setTextColor(Color.WHITE);
+        lb.setTextSize(isTv ? 18 : 15);
+        texts.addView(lb);
+        if (detail != null && detail.length() > 0) {
+            TextView dt = new TextView(this);
+            dt.setText(detail);
+            dt.setTextColor(Color.argb(150, 255, 255, 255));
+            dt.setTextSize(isTv ? 14 : 12);
+            texts.addView(dt);
+        }
+        r.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        if (sw != null) {
+            sw.setFocusable(false);
+            sw.setClickable(false);
+            r.addView(sw);
+        } else {
+            TextView chev = new TextView(this);
+            chev.setText("›");
+            chev.setTextColor(Color.argb(120, 255, 255, 255));
+            chev.setTextSize(isTv ? 24 : 22);
+            r.addView(chev);
+        }
+        r.setFocusable(true);
+        r.setClickable(true);
+        r.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (sw != null) {
+                    sw.setChecked(!sw.isChecked());
+                }
+                action.run();
+            }
+        });
+        return r;
+    }
+
+    private void addRow(LinearLayout box, View r) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = dp(8);
+        box.addView(r, lp);
+    }
+
+    /** Hace [id] del menú después de cerrar el panel. */
+    private Runnable choose(final android.app.Dialog[] d, final int id) {
+        return new Runnable() {
+            @Override
+            public void run() {
+                if (d[0] != null) {
+                    d[0].dismiss();
+                }
+                onMenuChoice(id);
+            }
+        };
+    }
+
+    private void openMenu() {
+        if (menuOpen || inPip || searchOpen) {
+            return;
+        }
+        final android.app.Dialog[] d = new android.app.Dialog[1];
+        LinearLayout box = sheetBox();
+        String sub = null;
+        M3u.Channel c = channels.isEmpty() ? null : channels.get(current);
+        if (c != null) {
+            sub = "▶  " + (current + 1) + "  " + c.name + "\n" + Tabs.ICONS[activeTab] + "  " + Tabs.NAMES[activeTab]
+                    + " · " + (current + 1) + " de " + channels.size();
+            String now = nowLine(c);
+            if (now != null) {
+                sub += "\n" + now.split("\n")[0];
+            }
+        }
+        if (casting) {
+            sub = (sub == null ? "" : sub + "\n") + "📡  Transmitiendo a " + cast.deviceName();
+        }
+        sheetTitle(box, "📺  TV Canales", sub);
+
+        sectionLabel(box, "Mirar");
+        List<View> tiles = new ArrayList<View>();
+        tiles.add(tile("🔍", "Guía", true, choose(d, M_SEARCH)));
+        tiles.add(tile(casting ? "⏹️" : "📡", casting ? "Dejar de transmitir" : "Chromecast / TV", true, choose(d, M_CAST)));
+        boolean fav = c != null && isFavorite(c);
+        tiles.add(tile(fav ? "💛" : "⭐", fav ? "Quitar fav." : "Favorito", c != null, choose(d, M_FAV)));
+        tiles.add(tile("📅", "Programa", c != null && progsOf(c) != null, choose(d, M_SCHEDULE)));
+        boolean hasPrev = prevKey != null && indexOfKey(allChannels, prevKey, -1) >= 0;
+        tiles.add(tile("↩️", "Anterior", hasPrev, choose(d, M_PREV)));
+        if (pipSupported() && !casting) {
+            tiles.add(tile("🖼️", "Flotante", true, choose(d, M_PIP)));
+        }
+        tiles.add(tile("⏰", sleepAt > 0 ? Math.max(1, (sleepAt - System.currentTimeMillis()) / 60000) + " min" : "Apagado",
+                true, choose(d, M_SLEEP)));
+        tileGrid(box, tiles);
+
+        sectionLabel(box, "Canales");
+        int on = 0;
+        for (Sources.Source src : Sources.ALL) {
+            if (sourceOn(src)) {
+                on++;
+            }
+        }
+        addRow(box, row("➕", "Fuentes de canales", (on + 1) + " listas activas · " + allChannels.size() + " canales",
+                null, choose(d, M_SOURCES)));
+        addRow(box, row("🔄", "Actualizar lista", "Vuelve a bajar canales y guía de programación", null, choose(d, M_REFRESH)));
+        addRow(box, row("⚙️", "Ajustes", null, null, choose(d, M_SETTINGS)));
+        addRow(box, row("📊", "Estado y diagnóstico", null, null, choose(d, M_DIAG)));
+
+        menuOpen = true;
+        d[0] = sheet(box, true);
+        if (isTv && !tiles.isEmpty()) {
+            tiles.get(0).requestFocus();
+        }
+    }
+
+    /** Ajustes: interruptores. */
+    private void openSettings() {
+        LinearLayout box = sheetBox();
+        sheetTitle(box, "⚙️  Ajustes", null);
+        sectionLabel(box, "Canales");
+        final android.widget.Switch hide = new android.widget.Switch(this);
+        hide.setChecked(hideDead());
+        View first = row("🙈", "Ocultar canales sin señal", "Si no, van grises al final de la guía", hide, new Runnable() {
+            @Override
+            public void run() {
+                prefs.edit().putBoolean("hideDead", hide.isChecked()).apply();
+                setAll(allChannels);
+            }
+        });
+        addRow(box, first);
+        addRow(box, row("🔁", "Volver a probar los canales sin señal", null, null, new Runnable() {
+            @Override
+            public void run() {
+                forgetDeadChannels();
+            }
+        }));
+        final android.widget.Switch resume = new android.widget.Switch(this);
+        resume.setChecked(prefs.getBoolean("resumeLast", true));
+        addRow(box, row("▶️", "Al abrir, seguir con el último canal", "Si no, empieza por el primero (El Trece)", resume,
+                new Runnable() {
+                    @Override
+                    public void run() {
+                        prefs.edit().putBoolean("resumeLast", resume.isChecked()).apply();
+                    }
+                }));
+        if (pipSupported()) {
+            sectionLabel(box, "Ventana flotante");
+            final android.widget.Switch pip = new android.widget.Switch(this);
+            pip.setChecked(prefs.getBoolean("autoPip", false));
+            addRow(box, row("🖼️", "Al salir de la app, seguir en ventana flotante", null, pip, new Runnable() {
+                @Override
+                public void run() {
+                    prefs.edit().putBoolean("autoPip", pip.isChecked()).apply();
+                }
+            }));
+        }
+        sheet(box, false);
+        if (isTv) {
+            first.requestFocus();
+        }
+    }
+
+    private void onMenuChoice(int id) {
+        switch (id) {
+            case M_SEARCH:
+                handler.postDelayed(new Runnable() {
+                    @Override
+                    public void run() {
+                        openSearch();
+                    }
+                }, 150);
+                break;
+            case M_PIP:
+                // se espera un instante a que se cierre el menú, si no la ventana flotante sale con el menú encima
+                handler.postDelayed(new Runnable() {
+                    @Override
+                    public void run() {
+                        enterFloating(true);
+                    }
+                }, 250);
+                break;
+            case M_PIP_AUTO:
+                boolean on = !prefs.getBoolean("autoPip", false);
+                prefs.edit().putBoolean("autoPip", on).apply();
+                toast(on ? "Al salir de la app, el canal sigue en una ventana flotante"
+                        : "Al salir de la app, el video se detiene");
+                break;
+            case M_CAST:
+                if (casting) {
+                    stopCasting();
+                } else {
+                    openCastDialog();
+                }
+                break;
+            case M_SOURCES:
+                openSources();
+                break;
+            case M_PREV:
+                goPrevious();
+                break;
+            case M_SETTINGS:
+                handler.postDelayed(new Runnable() {
+                    @Override
+                    public void run() {
+                        openSettings();
+                    }
+                }, 150);
+                break;
+            case M_SLEEP:
+                handler.postDelayed(new Runnable() {
+                    @Override
+                    public void run() {
+                        pickSleep();
+                    }
+                }, 200);
+                break;
+            case M_HIDE_DEAD:
+                boolean hide = !hideDead();
+                prefs.edit().putBoolean("hideDead", hide).apply();
+                setAll(allChannels);
+                toast(hide ? "Los canales sin señal no se muestran" : "Los canales sin señal se muestran (al final de la guía)");
+                break;
+            case M_RESUME:
+                boolean res = !prefs.getBoolean("resumeLast", true);
+                prefs.edit().putBoolean("resumeLast", res).apply();
+                toast(res ? "Al abrir, sigue con el último canal que viste" : "Al abrir, empieza por el primer canal");
+                break;
+            case M_DIAG:
+                handler.postDelayed(new Runnable() {
+                    @Override
+                    public void run() {
+                        showDiag();
+                    }
+                }, 200);
+                break;
+            case M_SCHEDULE:
+                handler.postDelayed(new Runnable() {
+                    @Override
+                    public void run() {
+                        showSchedule();
+                    }
+                }, 200);
+                break;
+            case M_FAV:
+                if (!channels.isEmpty()) {
+                    toggleFavorite(channels.get(current));
+                    showOsd(null, false);
+                }
+                break;
+            case M_REFRESH:
+                refreshPlaylist();
+                break;
+            case M_RETRY_DEAD:
+                forgetDeadChannels();
+                break;
+            default:
+                break;
+        }
+    }
+
+    /** Baja la lista de nuevo sin cambiar de canal. */
+    private void refreshPlaylist() {
+        toast("Actualizando la lista de canales…");
+        epgForceNext = true;
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    String text = download(PLAYLIST_URL);
+                    List<M3u.Channel> fresh = M3u.parse(text);
+                    if (fresh.isEmpty()) {
+                        throw new IOException("lista vacía");
+                    }
+                    writeCache(text);
+                    final ChannelOrder.Result r = ChannelOrder.arrange(fresh);
+                    handler.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            applyRefreshed(r);
+                        }
+                    });
+                } catch (Exception e) {
+                    handler.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            toast("No se pudo actualizar la lista. ¿Hay internet?");
+                        }
+                    });
+                }
+            }
+        }).start();
+    }
+
+    private void applyRefreshed(ChannelOrder.Result r) {
+        baseChannels = r.channels;
+        setAll(Sources.unify(r.channels));
+        toast("Lista principal actualizada: " + r.channels.size() + " canales. Bajando las demás…");
+        handler.postDelayed(scanTask, 1000);
+        announceExtras = true;
+        loadExtras(true);
+    }
+
+    /** Los canales marcados "sin señal" se olvidan, para que se prueben de nuevo. */
+    private void forgetDeadChannels() {
+        int n = 0;
+        for (int i = 0; i < allChannels.size(); i++) {
+            boolean any = false;
+            for (M3u.Channel v : variants(allChannels.get(i))) {
+                if (probe.state(v.url) == StreamProbe.DEAD) {
+                    probe.forget(v.url);
+                    any = true;
+                }
+            }
+            if (any) {
+                n++;
+            }
+        }
+        toast(n == 0 ? "No hay canales marcados sin señal" : "Se van a volver a probar " + n + " canales");
+        remoteDead = new java.util.HashSet<String>();
+        if (n > 0) {
+            setAll(allChannels); // vuelven a aparecer
+        }
+        if (n > 0) {
+            handler.postDelayed(scanTask, 500);
+        }
+    }
+
+    private void toast(String text) {
+        Toast.makeText(this, text, Toast.LENGTH_LONG).show();
+    }
+
+    // ------------------------------------------------------------------ ventana flotante (picture-in-picture)
+
+    private boolean pipSupported() {
+        return Build.VERSION.SDK_INT >= 26 && getPackageManager().hasSystemFeature("android.software.picture_in_picture");
+    }
+
+    /** Pasa el video a una ventana flotante que queda arriba de las otras apps. */
+    private boolean enterFloating(boolean verbose) {
+        if (!pipSupported()) {
+            if (verbose) {
+                toast("Este Android no tiene ventana flotante (hace falta Android 8 o más)");
+            }
+            return false;
+        }
+        if (casting) {
+            if (verbose) {
+                toast("Mientras transmitís no hay video en el celular");
+            }
+            return false;
+        }
+        if (channels.isEmpty() || !started) {
+            if (verbose) {
+                toast("Esperá a que cargue el canal");
+            }
+            return false;
+        }
+        pipRequested = true;
+        handler.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (!inPip) {
+                    pipRequested = false; // no llegó a abrirse: que vuelva a liberarse el video al salir
+                }
+            }
+        }, 2500);
+        try {
+            Class<?> paramsClass = Class.forName("android.app.PictureInPictureParams");
+            Method enter = Activity.class.getMethod("enterPictureInPictureMode", paramsClass);
+            Object ok = enter.invoke(this, buildPipParams());
+            if (Boolean.FALSE.equals(ok)) {
+                pipRequested = false;
+                if (verbose) {
+                    toast("No se pudo abrir la ventana flotante");
+                }
+                return false;
+            }
+            return true;
+        } catch (Exception e) {
+            pipRequested = false;
+            if (verbose) {
+                toast("No se pudo abrir la ventana flotante en este equipo");
+            }
+            return false;
+        }
+    }
+
+    private Object buildPipParams() throws Exception {
+        Class<?> builderClass = Class.forName("android.app.PictureInPictureParams$Builder");
+        Object b = builderClass.getConstructor().newInstance();
+        int w = videoW > 0 ? videoW : 16;
+        int h = videoH > 0 ? videoH : 9;
+        float ratio = (float) w / h;
+        if (ratio > 2.3f) {
+            w = 23;
+            h = 10;
+        } else if (ratio < 0.43f) {
+            w = 10;
+            h = 23;
+        }
+        builderClass.getMethod("setAspectRatio", android.util.Rational.class).invoke(b, new android.util.Rational(w, h));
+        List<Object> actions = pipActions();
+        if (actions != null) {
+            builderClass.getMethod("setActions", List.class).invoke(b, actions);
+        }
+        return builderClass.getMethod("build").invoke(b);
+    }
+
+    /** Botones "canal anterior / siguiente" en la ventana flotante. */
+    private List<Object> pipActions() {
+        try {
+            Class<?> actionClass = Class.forName("android.app.RemoteAction");
+            Constructor<?> ctor = actionClass.getConstructor(
+                    Icon.class, CharSequence.class, CharSequence.class, PendingIntent.class);
+            List<Object> list = new ArrayList<Object>();
+            list.add(ctor.newInstance(pipIcon("ic_prev"), "Canal anterior", "Canal anterior",
+                    pipIntent(ACTION_PIP_PREV, 10)));
+            list.add(ctor.newInstance(pipIcon("ic_next"), "Canal siguiente", "Canal siguiente",
+                    pipIntent(ACTION_PIP_NEXT, 11)));
+            return list;
+        } catch (Exception e) {
+            return null; // sin botones, pero la ventana funciona igual
+        }
+    }
+
+    private Icon pipIcon(String name) {
+        int res = getResources().getIdentifier(name, "drawable", getPackageName());
+        if (res == 0) {
+            throw new IllegalStateException("falta " + name);
+        }
+        return Icon.createWithResource(this, res);
+    }
+
+    private PendingIntent pipIntent(String action, int code) {
+        Intent i = new Intent(action).setPackage(getPackageName());
+        return PendingIntent.getBroadcast(this, code, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    private void registerPipReceiver() {
+        pipReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                String a = intent == null ? null : intent.getAction();
+                if (ACTION_PIP_PREV.equals(a)) {
+                    changeChannel(-1);
+                } else if (ACTION_PIP_NEXT.equals(a)) {
+                    changeChannel(1);
+                }
+            }
+        };
+        IntentFilter f = new IntentFilter();
+        f.addAction(ACTION_PIP_PREV);
+        f.addAction(ACTION_PIP_NEXT);
+        try {
+            registerReceiver(pipReceiver, f);
+        } catch (Exception e) {
+            pipReceiver = null;
+        }
+    }
+
+    // El sistema llama a estos dos según la versión de Android (a propósito sin @Override: el SDK 23 no los conoce)
+    public void onPictureInPictureModeChanged(boolean isInPictureInPictureMode, Configuration newConfig) {
+        setPip(isInPictureInPictureMode);
+    }
+
+    public void onPictureInPictureModeChanged(boolean isInPictureInPictureMode) {
+        setPip(isInPictureInPictureMode);
+    }
+
+    private void setPip(boolean on) {
+        if (inPip == on) {
+            return;
+        }
+        inPip = on;
+        pipRequested = false;
+        if (!isTv) {
+            menuIcon.setVisibility(on ? View.GONE : View.VISIBLE);
+            searchIcon.setVisibility(on ? View.GONE : View.VISIBLE);
+        }
+        if (on) {
+            osdCard.setVisibility(View.GONE);
+            releasePre(); // en la ventana flotante no se precarga nada
+        } else {
+            applyImmersive();
+        }
+    }
+
+    // ------------------------------------------------------------------ Chromecast
+
+    private void openCastDialog() {
+        final List<CastDiscovery.Device> found = new ArrayList<CastDiscovery.Device>();
+        final ArrayAdapter<String> names = new ArrayAdapter<String>(
+                this, android.R.layout.simple_list_item_1, new ArrayList<String>());
+        names.add("Escribir la dirección IP…");
+
+        AlertDialog.Builder b = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert);
+        b.setTitle("Buscando TVs y Chromecasts en tu Wi-Fi…");
+        b.setAdapter(names, new DialogInterface.OnClickListener() {
+            @Override
+            public void onClick(DialogInterface dialog, int which) {
+                if (which < found.size()) {
+                    CastDiscovery.Device d = found.get(which);
+                    if (d.dlna) {
+                        connectDlna(d);
+                    } else {
+                        connectCast(d.name, d.host, d.port);
+                    }
+                } else {
+                    askManualIp();
+                }
+            }
+        });
+        b.setNegativeButton("Cancelar", null);
+        castDialog = b.create();
+        castDialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
+            @Override
+            public void onDismiss(DialogInterface dialog) {
+                handler.removeCallbacks(noDevicesHint);
+                stopDiscovery();
+                castDialog = null;
+                if (!searchOpen) {
+                    applyImmersive();
+                }
+            }
+        });
+        discovery = new CastDiscovery(this, new CastDiscovery.Listener() {
+            @Override
+            public void onDevices(List<CastDiscovery.Device> devices) {
+                found.clear();
+                found.addAll(devices);
+                names.clear();
+                for (int i = 0; i < devices.size(); i++) {
+                    names.add(devices.get(i).label());
+                }
+                names.add("Escribir la dirección IP…");
+                if (castDialog != null) {
+                    if (!devices.isEmpty()) {
+                    handler.removeCallbacks(noDevicesHint);
+                    castDialog.setTitle("Elegí dónde ver");
+                }
+                }
+            }
+        });
+        castDialog.show();
+        discovery.start();
+        handler.postDelayed(noDevicesHint, 8000);
+    }
+
+    private final Runnable noDevicesHint = new Runnable() {
+        @Override
+        public void run() {
+            if (castDialog != null && discovery != null) {
+                castDialog.setTitle("No aparece ninguna TV. ¿Mismo Wi-Fi y TV prendida? Probá con la IP (solo Chromecast) ↓");
+            }
+        }
+    };
+
+    private void stopDiscovery() {
+        if (discovery != null) {
+            discovery.stop();
+            discovery = null;
+        }
+    }
+
+    private void askManualIp() {
+        final EditText input = new EditText(this);
+        input.setHint("192.168.0.50");
+        input.setText(prefs.getString("castIp", ""));
+        input.setSingleLine(true);
+        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                .setTitle("Dirección IP del Chromecast")
+                .setView(input)
+                .setPositiveButton("Conectar", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        String ip = input.getText().toString().trim();
+                        if (ip.length() > 0) {
+                            prefs.edit().putString("castIp", ip).apply();
+                            connectCast("Chromecast", ip, 8009);
+                        }
+                    }
+                })
+                .setNegativeButton("Cancelar", null)
+                .show();
+    }
+
+    private void connectCast(String name, String host, int port) {
+        if (Build.VERSION.SDK_INT >= 33 && !prefs.getBoolean("askedNotif", false)
+                && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
+            prefs.edit().putBoolean("askedNotif", true).apply();
+            requestPermissions(new String[] {"android.permission.POST_NOTIFICATIONS"}, 1);
+        }
+        setLoading(true);
+        showOsd("Conectando con " + name + "…", true);
+        cast.setListener(castListener);
+        cast.connect(host, port, name);
+    }
+
+    private void connectDlna(CastDiscovery.Device d) {
+        if (Build.VERSION.SDK_INT >= 33 && !prefs.getBoolean("askedNotif", false)
+                && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
+            prefs.edit().putBoolean("askedNotif", true).apply();
+            requestPermissions(new String[] {"android.permission.POST_NOTIFICATIONS"}, 1);
+        }
+        setLoading(true);
+        showOsd("Conectando con " + d.name + "…", true);
+        cast.setListener(castListener);
+        cast.connectDlna(d.name, d.avUrl, d.avType, d.rcUrl, d.rcType);
+    }
+
+    private void stopCasting() {
+        if (cast.isConnected()) {
+            cast.stop(); // avisa por castListener.onClosed
+        } else {
+            onCastClosed(null);
+        }
+    }
+
+    private void onCastReady(String deviceName) {
+        log("Transmitiendo a " + deviceName);
+        casting = true;
+        castFailStreak = 0;
+        castLoadedUrl = null;
+        CastService.start(this, deviceName);
+        castTitle.setText("Transmitiendo a " + deviceName);
+        castSub.setText(channels.isEmpty() ? "" : channelLabel());
+        castPanel.setVisibility(View.VISIBLE);
+        releasePre();
+        stopPlayback(); // el celular deja de reproducir: el sonido sale por la TV / Chromecast
+        started = false;
+        if (resumed && !channels.isEmpty()) {
+            go(current); // vuelve a pasar por la verificación y manda el canal actual
+        }
+    }
+
+    /** Manda el canal actual al Chromecast (el celular lo baja y se lo reenvía). */
+    private void castChannel(int my) {
+        if (my != token || channels.isEmpty()) {
+            return;
+        }
+        M3u.Channel ch = channels.get(current);
+        M3u.Channel c = playing != null && playingFor == ch ? playing : ch;
+        castSub.setText(channelLabel());
+        if (c.url.equals(castLoadedUrl)) { // ya lo está mostrando (por ejemplo al volver a abrir la app)
+            setLoading(false);
+            showOsd(null, false);
+            return;
+        }
+        castLoadedUrl = c.url;
+        rendered = false;
+        setLoading(true);
+        showOsd("Enviando a " + cast.deviceName() + "…", true);
+        if (!cast.play(c.url, c.headers, c.name)) {
+            onCastClosed("No se pudo enviar el canal a " + cast.deviceName());
+            return;
+        }
+        handler.removeCallbacks(castLoadTimeoutTask);
+        handler.postDelayed(castLoadTimeoutTask, CAST_LOAD_TIMEOUT_MS);
+    }
+
+    private void onCastPlaying() {
+        if (!casting) {
+            return;
+        }
+        handler.removeCallbacks(castLoadTimeoutTask);
+        castFailStreak = 0;
+        skipChain = 0;
+        rendered = true;
+        if (!channels.isEmpty()) {
+            addRecent(channels.get(current));
+        }
+        setLoading(false);
+        hideStatus();
+        statusRetry = false;
+        showOsd(null, false);
+    }
+
+    private void onCastLoadFailed(String why) {
+        if (!casting) {
+            return;
+        }
+        handler.removeCallbacks(castLoadTimeoutTask);
+        castLoadedUrl = null;
+        castFailStreak++;
+        if (castFailStreak <= MAX_CAST_FAILS) {
+            showOsd("La TV / Chromecast no pudo con este canal, probando el siguiente…", true);
+            go(current + direction);
+        } else {
+            setLoading(false);
+            statusRetry = true;
+            showStatus("La TV / Chromecast no pudo reproducir varios canales seguidos.\n"
+                    + "Puede que no acepte esas señales. " + tapOrOk() + " para reintentar.");
+        }
+    }
+
+    private void onCastClosed(String reason) {
+        log("Transmisión terminada" + (reason != null ? ": " + reason : ""));
+        handler.removeCallbacks(castLoadTimeoutTask);
+        boolean was = casting;
+        casting = false;
+        castLoadedUrl = null;
+        castPanel.setVisibility(View.GONE);
+        CastService.stop(this);
+        setLoading(false);
+        if (reason != null) {
+            toast(reason);
+        }
+        if (was) { // vuelve a verse en el celular
+            started = false;
+            maybeStart();
+        } else {
+            showOsd(null, false);
+        }
+    }
+
+    // ------------------------------------------------------------------ carteles en pantalla
+
+    private String channelLabel() {
+        return (current + 1) + "/" + channels.size() + "  " + channels.get(current).name;
+    }
+
+    /** Muestra la ficha del canal actual (y un aviso [extra], si hay). */
+    private void showOsd(String extra, boolean sticky) {
+        if (channels.isEmpty()) {
+            if (extra == null) {
+                return;
+            }
+            osd.setText(extra);
+            osdInfo.setVisibility(View.GONE);
+            osdNow.setVisibility(View.GONE);
+            osdExtra.setVisibility(View.GONE);
+            osdLogo.setVisibility(View.GONE);
+        } else {
+            M3u.Channel c = channels.get(current);
+            M3u.Channel v = playing != null && playingFor == c ? playing : c;
+            osd.setText((current + 1) + "  " + (isFavorite(c) ? "★ " : "") + c.name);
+            StringBuilder info = new StringBuilder(Tabs.NAMES[activeTab] + " " + (current + 1) + "/" + channels.size());
+            if (c.country.length() > 0) {
+                info.append(" · ").append(Labels.country(c.country));
+            }
+            String cats = c.categories.trim();
+            if (cats.length() > 0 && !cats.equalsIgnoreCase("undefined")) {
+                info.append(" · ").append(Labels.category(cats.split(";")[0]));
+            }
+            info.append(" · ").append(v.source.length() > 0 ? v.source : Sources.BASE_LABEL);
+            int q = rendered && !casting && videoH > 0 ? videoH : ChannelOrder.resolutionOf(v.name);
+            if (q > 0) {
+                info.append(" · ").append(q).append("p");
+            }
+            if (c.alts.size() > 0) {
+                info.append(" · ").append(c.alts.size() + 1).append(" señales");
+            }
+            osdInfo.setText(info.toString());
+            osdInfo.setVisibility(View.VISIBLE);
+            String line = nowLine(c);
+            osdNow.setText(line == null ? "" : line);
+            osdNow.setVisibility(line == null ? View.GONE : View.VISIBLE);
+            osdExtra.setText(extra == null ? "" : extra);
+            osdExtra.setVisibility(extra == null ? View.GONE : View.VISIBLE);
+            if (c.logo.length() > 0) {
+                osdLogo.setVisibility(View.VISIBLE);
+                if (!c.logo.equals(osdLogo.getTag())) {
+                    logos.load(c.logo, osdLogo);
+                }
+            } else {
+                osdLogo.setVisibility(View.GONE);
+            }
+        }
+        osdCard.setVisibility(View.VISIBLE);
+        handler.removeCallbacks(hideOsd);
+        if (!sticky) {
+            handler.postDelayed(hideOsd, OSD_MS);
+        }
+    }
+
+    private void setLoading(boolean on) {
+        spinner.setVisibility(on ? View.VISIBLE : View.GONE);
+    }
+
+    private void showStatus(String text) {
+        status.setText(text);
+        status.setVisibility(View.VISIBLE);
+    }
+
+    private void hideStatus() {
+        status.setVisibility(View.GONE);
+    }
+
+    private String tapOrOk() {
+        return isTv ? "Apretá OK" : "Tocá la pantalla";
+    }
+
+    private int dp(int value) {
+        return (int) (value * getResources().getDisplayMetrics().density + 0.5f);
+    }
+}

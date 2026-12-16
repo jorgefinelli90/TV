@@ -1,0 +1,12 @@
+# Salida del armado
+build/
+
+# Llaves de firma: NUNCA subirlas (con ellas cualquiera podría firmar un APK que se instale encima del tuyo)
+*.keystore
+*.jks
+
+# Varios
+*.class
+*.tmp
+.DS_Store
+.idea/

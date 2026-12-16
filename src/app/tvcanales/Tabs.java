@@ -1,0 +1,193 @@
+package app.tvcanales;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+/** Las pestañas de la guía: qué canales entran en cada una. Sin dependencias de Android. */
+public final class Tabs {
+
+    public static final int ARGENTINA = 0;
+    public static final int DOCS = 1;
+    public static final int MOVIES = 2;
+    public static final int FAVORITES = 3;
+    public static final int RECENT = 4;
+    public static final int ALL = 5;
+    public static final int NEWS = 6;
+    public static final int FOOTBALL = 7;
+    /** Nombre de cada pestaña, por su número (el número es lo que se guarda: no cambiarlo). */
+    public static final String[] NAMES = {"Argentina", "Documentales", "Películas", "Favoritos", "Recientes", "Todo", "Noticias",
+        "Fútbol"};
+    /** Ícono de cada pestaña, por su número. */
+    public static final String[] ICONS = {"🇦🇷", "🌍", "🎬", "⭐", "🕘", "📺", "📰", "⚽"};
+    /** Orden en que se muestran. */
+    public static final int[] ORDER = {ARGENTINA, FOOTBALL, NEWS, DOCS, MOVIES, FAVORITES, RECENT, ALL};
+
+    private static final String[] DOC_CATS = {"documentary", "science", "history", "nature", "travel", "animals"};
+    private static final String[] DOC_WORDS = {"document", "docu", "histor", "natur", "discovery", "animal",
+        "smithsonian", "ciencia", "science", "wild", "planet", "curios", "investiga", "geographic", "natgeo"};
+    private static final String[] MOVIE_WORDS = {"cine", "movie", "pelicul", "film", "cinema", "peli"};
+    private static final String[] NEWS_WORDS = {"noticia", "news", "noticiero", "informativ"};
+    /** Canales de noticias que se reconocen por el nombre aunque la lista no diga la categoría. */
+    private static final java.util.Set<String> NEWS_NAMES = new java.util.HashSet<String>(java.util.Arrays.asList(
+            "tn", "c5n", "a24", "ln+", "cronica", "cnn", "telesur", "euronews", "canal 26", "dw", "france 24",
+            "france24", "bbc news", "ntn24", "cronica hd", "ip noticias", "rt"));
+
+    private Tabs() {
+    }
+
+    static boolean hasCat(String cats, String[] wanted) {
+        for (int i = 0; i < wanted.length; i++) {
+            if (Labels.hasCategory(cats, wanted[i])) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** true si alguna palabra del nombre empieza con alguno de los prefijos. */
+    static boolean nameStarts(String name, String[] prefixes) {
+        String n = ChannelOrder.norm(name);
+        if (n.length() == 0) {
+            return false;
+        }
+        for (String w : n.split(" ")) {
+            for (int i = 0; i < prefixes.length; i++) {
+                if (w.startsWith(prefixes[i])) {
+                    return true;
+                }
+            }
+        }
+        return n.contains("nat geo");
+    }
+
+    public static boolean isDoc(M3u.Channel c) {
+        return hasCat(c.categories, DOC_CATS) || nameStarts(c.name, DOC_WORDS);
+    }
+
+    public static boolean isMovie(M3u.Channel c) {
+        return Labels.hasCategory(c.categories, "movies") || nameStarts(c.name, MOVIE_WORDS);
+    }
+
+    private static final java.util.Set<String> FOOT_TOKENS = new java.util.HashSet<String>(java.util.Arrays.asList(
+            "tyc", "espn", "deportv", "dsports", "tudn", "dazn", "afa", "bein", "beinsports", "copa", "liga", "gol", "goltv",
+            "golperu", "conmebol", "libertadores", "laliga", "bundesliga", "premier", "calcio", "futsal", "fifa"));
+    private static final String[] FOOT_PREFIX = {"futbol", "football", "soccer"};
+    private static final String[] FOOT_PHRASES = {"tnt sports", "fox sports", "directv sports", "win sports", "claro sports",
+        "sky sports", "tigo sports", "espn premium", "tv publica deportes", "star+ sports"};
+    private static final String[] NOT_FOOT = {"nba", "nfl", "ufc", "wwe", "golf", "tenis", "tennis", "f1", "formula", "nascar",
+        "boxeo", "boxing", "mlb", "nhl", "poker", "pesca", "fishing", "cricket", "rugby", "moto", "racing", "hipic", "turf",
+        "basquet", "basket", "volley", "voley", "esports", "gaming", "billar", "darts", "combat", "fight", "lucha", "mma"};
+
+    /** Canales de fútbol (o de deportes que pasan fútbol: ESPN, TyC, TNT Sports, DeporTV…), no los de otros deportes. */
+    public static boolean isFootball(M3u.Channel c) {
+        String n = ChannelOrder.norm(c.name);
+        if (n.length() == 0) {
+            return false;
+        }
+        String[] words = n.split(" ");
+        boolean explicit = false;
+        for (String w : words) {
+            for (String p : FOOT_PREFIX) {
+                if (w.startsWith(p)) {
+                    explicit = true;
+                }
+            }
+        }
+        if (explicit) {
+            return true;
+        }
+        for (String w : words) {
+            for (String p : NOT_FOOT) {
+                if (w.startsWith(p)) {
+                    return false;
+                }
+            }
+        }
+        for (String w : words) {
+            if (FOOT_TOKENS.contains(w)) {
+                return true;
+            }
+        }
+        String spaced = " " + n + " ";
+        for (String ph : FOOT_PHRASES) {
+            if (spaced.contains(" " + ph + " ")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public static boolean isNews(M3u.Channel c) {
+        if (Labels.hasCategory(c.categories, "news") || nameStarts(c.name, NEWS_WORDS)) {
+            return true;
+        }
+        String k = Sources.nameKey(c.name);
+        if (NEWS_NAMES.contains(k)) {
+            return true;
+        }
+        String first = k.indexOf(' ') > 0 ? k.substring(0, k.indexOf(' ')) : k;
+        return first.equals("cnn") || first.equals("c5n") || first.equals("a24") || first.equals("tn") && k.length() <= 3;
+    }
+
+    /**
+     * Los canales de la pestaña [tab], en el orden de la lista ([favorites] y [recent]: en su propio orden).
+     * [favorites] y [recent] son claves de Sources.keyOf.
+     */
+    public static List<M3u.Channel> build(int tab, List<M3u.Channel> all, List<String> favorites, List<String> recent) {
+        List<M3u.Channel> out = new ArrayList<M3u.Channel>();
+        if (tab == FAVORITES || tab == RECENT) {
+            Map<String, M3u.Channel> byKey = new HashMap<String, M3u.Channel>(all.size() * 2);
+            for (int i = 0; i < all.size(); i++) {
+                String k = Sources.keyOf(all.get(i));
+                if (!byKey.containsKey(k)) {
+                    byKey.put(k, all.get(i));
+                }
+            }
+            List<String> keys = tab == FAVORITES ? favorites : recent;
+            for (int i = 0; i < keys.size(); i++) {
+                M3u.Channel c = byKey.get(keys.get(i));
+                if (c != null) {
+                    out.add(c);
+                }
+            }
+            return out;
+        }
+        if (tab == ALL) {
+            return new ArrayList<M3u.Channel>(all);
+        }
+        if (tab == ARGENTINA) {
+            for (int i = 0; i < all.size(); i++) {
+                if (all.get(i).country.equals("ar")) {
+                    out.add(all.get(i));
+                }
+            }
+            return out;
+        }
+        // Noticias, Documentales y Películas: primero los argentinos, después el resto (cada grupo en su orden)
+        List<M3u.Channel> rest = new ArrayList<M3u.Channel>();
+        for (int i = 0; i < all.size(); i++) {
+            M3u.Channel c = all.get(i);
+            boolean in = tab == DOCS ? isDoc(c) : tab == MOVIES ? isMovie(c) : tab == NEWS ? isNews(c)
+                    : tab == FOOTBALL && isFootball(c);
+            if (in) {
+                (c.country.equals("ar") ? out : rest).add(c);
+            }
+        }
+        out.addAll(rest);
+        return out;
+    }
+
+    /** Agrega [key] al principio de [list] (sin repetir), con un máximo de [max]. */
+    public static List<String> pushFront(List<String> list, String key, int max) {
+        List<String> out = new ArrayList<String>(list.size() + 1);
+        out.add(key);
+        for (int i = 0; i < list.size() && out.size() < max; i++) {
+            if (!list.get(i).equals(key)) {
+                out.add(list.get(i));
+            }
+        }
+        return out;
+    }
+}
