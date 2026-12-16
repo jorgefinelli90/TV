@@ -46,6 +46,7 @@ Abrís la app y empieza a reproducir. Deslizás (o usás ▲ ▼ del control) pa
 
 **Comodidades**
 - ⭐ Favoritos (mantener apretado un canal en la guía) y 🕘 Recientes (los últimos 40).
+- 📺 **Favoritos en el inicio de la tele** (Android TV 8 o más nuevo): una fila *Favoritos* de TV Canales con tus canales, en tu orden (hasta 20). Tocás uno y la app abre directo en ese canal. Se actualiza sola cuando agregás, quitás o reordenás favoritos. En algunos Google TV la fila puede no aparecer o hay que activarla en *Personalizar canales* del inicio.
 - ↩️ **Volver al canal anterior:** doble toque en el celular o tecla *LAST* del control.
 - **Números del control remoto** para ir directo a un canal de la pestaña.
 - ⏰ **Temporizador de apagado:** 15 min a 2 h; avisa un minuto antes.
@@ -104,6 +105,7 @@ Si Android dice que *el paquete entra en conflicto con uno existente*, es porque
 | Wi-Fi / multicast | Encontrar Chromecasts y TVs en tu red. *Recibir desde el celular* abre una página en la red de la casa (puerto 8765) solo mientras esa pantalla está abierta |
 | Servicio en primer plano, wake lock, notificaciones | Que la transmisión a la TV siga con la pantalla del celular apagada, con su notificación para cortarla. Las notificaciones también son para los avisos de "Avisame cuando empiece" |
 | Instalar paquetes | Abrir el instalador de Android con la versión nueva bajada de este repo. Siempre confirmás vos |
+| Escribir canales de la TV (`WRITE_EPG_DATA`) | Solo en Android TV: armar la fila *Favoritos* en el inicio. La app escribe únicamente su propia fila; no ve ni toca los canales de otras apps |
 
 No pide cuenta, no tiene publicidad propia y no manda datos a ningún servidor propio.
 
@@ -288,7 +290,7 @@ Android solo instala una actualización encima de otra si las dos están firmada
 ./build.sh test
 ```
 
-Corren en la JVM, sin celular. Cubren el lector de listas M3U, el orden de canales, la verificación de canales, el protocolo Cast con un Chromecast simulado, DLNA con una TV simulada, el relé de video, las fuentes, la unificación de duplicados, las pestañas, la grilla de cable, la guía de programación, los avisos de programas, exportar e importar favoritos (con la página para recibirlos simulada), los 22 de Documentales, el chequeo de IPTV4FREE y los canales de streaming (con un YouTube, un Twitch y un Kick simulados).
+Corren en la JVM, sin celular. Cubren el lector de listas M3U, el orden de canales, la verificación de canales, el protocolo Cast con un Chromecast simulado, DLNA con una TV simulada, el relé de video, las fuentes, la unificación de duplicados, las pestañas, la grilla de cable, la guía de programación, los avisos de programas, exportar e importar favoritos (con la página para recibirlos simulada), los 22 de Documentales, la fila de favoritos del inicio de la tele, el chequeo de IPTV4FREE y los canales de streaming (con un YouTube, un Twitch y un Kick simulados).
 
 Para sumar pruebas con datos reales, pasá rutas a archivos bajados:
 
@@ -340,6 +342,8 @@ src/app/tvcanales/
   Reminders.java         "Avisame cuando empiece": lista de avisos, cuándo avisar y cuándo despertar
   ReminderReceiver.java  la alarma del aviso: muestra la notificación y programa la siguiente
   Backup.java            exportar e importar favoritos y ajustes: el código de texto y qué claves se pasan
+  HomeRow.java           fila Favoritos del inicio de Android TV: qué canales van y qué se cambia (lógica pura)
+  HomeChannel.java       fila Favoritos: la escribe en el proveedor de canales de la tele, en segundo plano
   ImportServer.java      página chiquita en la red de la casa para mandar el código desde el celular a la TV
   MiniJson.java          JSON mínimo
   Filters.java           opciones de los filtros de país y categoría de la guía
@@ -361,6 +365,7 @@ Decisiones de diseño:
 
 | Versión | Cambios |
 |---|---|
+| **3.9** | **Favoritos en el inicio de Android TV:** una fila con tus favoritos en el inicio de la tele (Android 8+); tocás uno y abre directo en ese canal. Nuevo permiso `WRITE_EPG_DATA`, solo para escribir esa fila |
 | **3.8** | **Documentales con los 22 canales:** después de los argentinos van, en orden, los de la lista que tienen señal gratis y oficial (hoy HGTV, Food Network y National Geographic). Las copias pagas sin permiso no se destacan |
 | **3.7** | **Pasar favoritos y ajustes a otro equipo:** Ajustes → Exportar arma un código; en la TV, Ajustes → Recibir desde el celular lo toma desde el navegador del celular (mismo Wi-Fi). Los favoritos se suman, los ajustes se reemplazan, y siempre pregunta antes |
 | **3.6** | **Avisame cuando empiece:** en Programación se toca un programa que viene y llega una notificación cuando arranca; tocarla abre ese canal. Sin permisos nuevos |
