@@ -309,6 +309,9 @@ public final class StreamProbe {
         if (Streaming.kindOf(url) == Streaming.YOUTUBE) {
             return probeYoutube(url, deadline, ctx);
         }
+        if (Streaming.kindOf(url) == Streaming.KICK) {
+            return probeKick(url, deadline, ctx);
+        }
         if (Streaming.isLivePage(url)) {
             // Página "en vivo" de Twitch: primero se averigua la lista HLS de la transmisión de hoy
             String hls = resolveLive(url, deadline, ctx);
@@ -628,7 +631,7 @@ public final class StreamProbe {
 
     // ------------------------------------------------------------------ canales de streaming
 
-    /** Lista HLS de la transmisión en vivo de una página de YouTube o Twitch; null si no está en vivo. */
+    /** Lista HLS de la transmisión en vivo de una página de Twitch; null si no está en vivo. */
     private String resolveLive(String url, long deadline, Ctx ctx) throws IOException {
         int kind = Streaming.kindOf(url);
         if (kind == Streaming.TWITCH) {
@@ -643,6 +646,28 @@ public final class StreamProbe {
             return tok == null ? null : Streaming.twitchHls(login, tok[0], tok[1]);
         }
         return null;
+    }
+
+    /**
+     * Kick: los datos públicos del canal dicen si está en vivo y cuál es su lista HLS. Si Kick no contesta bien (por
+     * ejemplo, su protección contra robots devuelve 403), queda el motivo en Diagnóstico en vez de "no está en vivo".
+     */
+    private Result probeKick(String url, long deadline, Ctx ctx) throws IOException {
+        Map<String, String> h = new HashMap<String, String>();
+        Streaming.kickHeaders(h);
+        Fetched f = getSmall(Streaming.kickChannelApi(Streaming.kickSlug(url)), h, deadline, ctx, 256 * 1024);
+        if (f.code == 404) {
+            return dead("Kick: el canal no existe (404)");
+        }
+        if (f.code != 200) {
+            return dead("Kick: HTTP " + f.code + (f.code == 403 || f.code == 429 ? " (Kick frenó el pedido)" : ""));
+        }
+        String hls = Streaming.kickHls(f.text());
+        if (hls == null) {
+            String t = f.text().trim();
+            return dead(t.startsWith("{") ? NOT_LIVE : "Kick: respuesta inesperada");
+        }
+        return checkStream(hls, new HashMap<String, String>(), deadline, ctx);
     }
 
     /** Lo que se sacó de la página /live de YouTube. */
@@ -803,6 +828,52 @@ public final class StreamProbe {
     }
 
     // ------------------------------------------------------------------ HTTP
+
+    /** GET de una respuesta chica (JSON de una API) leída completa, hasta [maxBytes]. Sigue redirecciones. */
+    private Fetched getSmall(String url, Map<String, String> headers, long deadline, Ctx ctx, int maxBytes)
+            throws IOException {
+        String current = url;
+        for (int hop = 0; hop <= MAX_REDIRECTS; hop++) {
+            long remaining = deadline - System.currentTimeMillis();
+            if (remaining <= 250) {
+                throw new SocketTimeoutException("se acabó el tiempo del chequeo");
+            }
+            HttpURLConnection c = (HttpURLConnection) new URL(current).openConnection();
+            try {
+                c.setInstanceFollowRedirects(false);
+                c.setConnectTimeout((int) Math.min(CONNECT_MS, remaining));
+                c.setReadTimeout((int) Math.min(READ_MS, remaining));
+                c.setRequestProperty("Accept-Encoding", "identity");
+                for (Map.Entry<String, String> e : headers.entrySet()) {
+                    c.setRequestProperty(e.getKey(), e.getValue());
+                }
+                int code = c.getResponseCode();
+                ctx.gotResponse = true;
+                if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                    String loc = c.getHeaderField("Location");
+                    if (loc == null || loc.length() == 0) {
+                        return new Fetched(code, current, new byte[0]);
+                    }
+                    current = resolve(current, loc);
+                    continue;
+                }
+                if (code >= 400) {
+                    return new Fetched(code, current, new byte[0]);
+                }
+                InputStream in = c.getInputStream();
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                byte[] buf = new byte[4096];
+                int n;
+                while (out.size() < maxBytes && (n = in.read(buf)) >= 0) {
+                    out.write(buf, 0, n);
+                }
+                return new Fetched(code, current, out.toByteArray());
+            } finally {
+                c.disconnect();
+            }
+        }
+        throw new IOException("demasiadas redirecciones");
+    }
 
     private Fetched fetch(String url, Map<String, String> headers, boolean rangeOnly,
                           long deadline, Ctx ctx) throws IOException {

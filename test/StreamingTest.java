@@ -30,6 +30,7 @@ public class StreamingTest {
     static HttpServer server;
     static String base;
     static volatile String lastGqlBody = "";
+    static volatile String lastKickUa = "";
     static volatile String lastGqlClientId = "";
     static volatile String lastPageUa = "";
     static volatile String lastApiBody = "";
@@ -191,6 +192,25 @@ public class StreamingTest {
         });
         text("/hls/vorterixok.m3u8", 404, "application/json", "[{\"error\":\"Can not find channel\"}]");
 
+        // Kick: datos del canal (con "livestream" cuando está en vivo) y su lista
+        hls("/kickhls");
+        server.createContext("/kick/luzutv", new HttpHandler() {
+            @Override
+            public void handle(HttpExchange ex) throws IOException {
+                lastKickUa = String.valueOf(ex.getRequestHeaders().getFirst("User-Agent"));
+                String resp = "{\"id\":1,\"user_id\":2,\"slug\":\"luzutv\",\"is_banned\":false,\"playback_url\":\""
+                        + base + "/kickhls/master.m3u8\",\"followers_count\":27300,\"livestream\":{\"id\":9,"
+                        + "\"is_live\":true,\"session_title\":\"Antes que nadie\"},\"user\":{\"username\":\"LuzuTV\"}"
+                        + ",\"chatroom\":{\"id\":3},\"banner_image\":\"" + new String(new char[8000]).replace('\0', 'x')
+                        + "\"}"; // más de 2 KB: los datos se leen enteros
+                reply(ex, 200, "application/json", resp.getBytes("UTF-8"));
+            }
+        });
+        text("/kick/apagado", 200, "application/json", "{\"id\":5,\"slug\":\"apagado\",\"playback_url\":\"" + base
+                + "/kickhls/master.m3u8\",\"livestream\":null}");
+        text("/kick/bloqueado", 403, "text/html", "<html>Just a moment...</html>");
+        text("/kick/noexiste", 404, "application/json", "{\"message\":\"Not found\"}");
+
         // En vivo, pero la página (como la ve Chrome) no trae la lista: hay que pedírsela a YouTube como sus apps
         hls("/api");
         text("/@sinlista/live", 200, "text/html", "<html><head><link rel=\"canonical\" "
@@ -282,7 +302,15 @@ public class StreamingTest {
                 && Streaming.isStreaming(l.get(2).alts.get(0)), "Olga tiene Twitch de respaldo");
         check(l.get(6).alts.size() == 1 && l.get(6).alts.get(0).url.equals("https://www.twitch.tv/vorterixok"),
                 "Vorterix tiene Twitch de respaldo");
-        check(l.get(0).alts.isEmpty(), "Luzu sin Twitch (lo dejó en 2025)");
+        check(l.get(0).alts.size() == 1 && l.get(0).alts.get(0).url.equals("https://kick.com/luzutv")
+                && Streaming.isStreaming(l.get(0).alts.get(0)), "Luzu tiene Kick de respaldo (y no Twitch: lo dejó en 2025)");
+        boolean kickOnlyLuzu = true;
+        for (int i = 1; i < l.size(); i++) {
+            for (M3u.Channel a : l.get(i).alts) {
+                kickOnlyLuzu &= Streaming.kindOf(a.url) != Streaming.KICK;
+            }
+        }
+        check(kickOnlyLuzu, "por ahora solo Luzu tiene Kick");
 
         List<M3u.Channel> base = new ArrayList<M3u.Channel>();
         base.add(new M3u.Channel("El Trece", "http://x/13.m3u8", "ElTrece.ar@SD", null));
@@ -414,6 +442,19 @@ public class StreamingTest {
         check(Streaming.kindOf("https://ejemplo.net/youtube.com/live") == Streaming.NONE, "youtube.com en la ruta no cuenta");
         check(Streaming.kindOf("http://x/13.m3u8") == Streaming.NONE && !Streaming.isLivePage("http://x/13.m3u8"),
                 "un canal común no es página en vivo");
+        check(Streaming.kindOf("https://kick.com/luzutv") == Streaming.KICK, "kick.com/canal");
+        check(Streaming.kindOf("https://www.kick.com/LuzuTV/") == Streaming.KICK
+                && Streaming.kickSlug("https://www.kick.com/LuzuTV/").equals("luzutv"), "canal de Kick en minúsculas");
+        check(Streaming.kindOf("https://kick.com/luzutv/videos/abc") == Streaming.NONE, "un video viejo de Kick no");
+        check(Streaming.kindOf("https://kick.com.ejemplo.net/luzutv") == Streaming.NONE, "un host que imita a Kick no");
+        check(Streaming.kickChannelApi("luzutv").endsWith("/luzutv"), "los datos del canal de Kick");
+        check(Streaming.kickHls("{\"slug\":\"x\",\"playback_url\":\"https://a.live-video.net/x.m3u8?token=1\","
+                + "\"livestream\":{\"id\":1}}").equals("https://a.live-video.net/x.m3u8?token=1"), "Kick en vivo => playback_url");
+        check(Streaming.kickHls("{\"playback_url\":\"https://a/x.m3u8\",\"livestream\":null}") == null,
+                "Kick sin vivo => null aunque tenga playback_url");
+        check(Streaming.kickHls("{\"playback_url\":\"https://a/x.m3u8\",\"livestream\":{},\"is_banned\":true}") == null,
+                "canal suspendido => null");
+        check(Streaming.kickHls("<html>Just a moment...</html>") == null, "página de control => null");
     }
 
     static void parseTests() {
@@ -470,6 +511,7 @@ public class StreamingTest {
         setStatic("testYoutubeHost", "127.0.0.1:" + server.getAddress().getPort());
         setStatic("twitchGql", base + "/gql");
         setStatic("twitchUsher", base + "/hls/");
+        setStatic("kickApi", base + "/kick/");
         setStatic("youtubeApi", base + "/youtubei/v1/player?prettyPrint=false");
         File f = File.createTempFile("streaming", ".txt");
         f.delete();
@@ -530,6 +572,19 @@ public class StreamingTest {
         check(p.remainingMs("https://www.twitch.tv/vorterixok") <= 10L * 60 * 1000, "y se vuelve a mirar en 10 min");
         r = p.probeNow("https://www.twitch.tv/noexiste", new HashMap<String, String>());
         check(!r.alive && r.reason.equals("no está en vivo"), "canal de Twitch inexistente => no está en vivo");
+
+        r = p.probeNow("https://kick.com/luzutv", new HashMap<String, String>());
+        check(r.alive && r.playUrl != null && r.playUrl.startsWith(base + "/kickhls/"),
+                "Kick en vivo => la lista HLS de sus datos (" + r.reason + "): " + r.playUrl);
+        check(lastKickUa.contains("Chrome/"), "le pide los datos a Kick como un navegador");
+        r = p.probeNow("https://kick.com/apagado", new HashMap<String, String>());
+        check(!r.alive && r.reason.equals("no está en vivo"), "Kick sin vivo (livestream null) => no está en vivo");
+        check(p.remainingMs("https://kick.com/apagado") <= 10L * 60 * 1000, "y se vuelve a mirar en 10 min");
+        r = p.probeNow("https://kick.com/bloqueado", new HashMap<String, String>());
+        check(!r.alive && r.reason.contains("403") && !r.reason.equals("no está en vivo"),
+                "Kick frena el pedido (403) => lo dice, no lo confunde con \"no está en vivo\": " + r.reason);
+        r = p.probeNow("https://kick.com/noexiste", new HashMap<String, String>());
+        check(!r.alive && r.reason.contains("no existe"), "canal de Kick inexistente => lo dice: " + r.reason);
 
         // Al reiniciar la app se recuerda que andaba, pero sin la lista: hay que averiguarla de nuevo
         p.probeNow(yt, new HashMap<String, String>());
