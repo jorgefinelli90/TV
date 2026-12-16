@@ -158,9 +158,12 @@ Todo se baja de internet al abrir la app: **no hay canales dentro del APK**. Las
 ## Guía de programación
 
 - **Pluto TV:** guía de [i.mjh.nz](https://github.com/matthuisman/i.mjh.nz) (≈7,6 MB comprimida). Cubre todos los canales de Pluto Argentina.
-- **Canales argentinos:** [epgshare01](https://epgshare01.online/epgshare01/) (`epg_ripper_AR1`).
+- **Canales argentinos:** [epg-argentina](https://github.com/norbeex34/epg-argentina) (≈470 KB comprimida, se actualiza todos los días). Usa los mismos identificadores que las listas de iptv-org, así que empareja directo: Telefe, El Trece, TN, América, TV Pública, A24, Canal 26, El Nueve, Net TV, Encuentro, DeporTV, TyC Sports, Pakapaka y otros, unos 37 canales argentinos.
+- **Respaldo:** [epgshare01](https://epgshare01.online/epgshare01/) (`epg_ripper_AR1`), para lo que no traiga la anterior. Tiene Telefe, El Trece, América y TV Pública, pero no TN, A24, Canal 26 ni El Nueve.
+- Las guías se leen en ese orden y la primera que trae un canal gana.
 - Se baja cada 12 horas en segundo plano. Con datos móviles no se vuelve a bajar salvo que sea muy vieja.
-- Los canales se emparejan con la guía por su identificador y, si no coincide, por el nombre, sin cruzar países.
+- Los canales se emparejan con la guía por su identificador (primero la variante exacta, como `@SD` o `@South`) y, si no coincide, por el nombre, sin cruzar países. Cada canal toma la programación de una sola entrada de la guía, así no se repiten programas.
+- C5N, LN+ y Crónica no tienen guía porque hoy no están en las listas (solo vienen como enlaces de YouTube, que la app no abre).
 - Se ve en la ficha del canal (*Ahora · quedan X min / Después*), en la grilla y en **Programación** (tocando la ficha, tecla INFO o menú).
 
 ---
@@ -240,6 +243,14 @@ REAL_CATALOG=catalog.json REAL_FREETV=playlist.m3u8 REAL_PLUTO=pluto_ar.m3u \
 REAL_PLUTOEPG=all.xml.gz REAL_HEALTH=health.json ./build.sh test
 ```
 
+Para ver cuántos canales argentinos empareja una guía (cualquiera de las dos), con la lista `ar.m3u` de iptv-org:
+
+```bash
+REAL_AR=ar.m3u REAL_AREPG=guia.xml.gz ./build.sh test
+```
+
+Muestra cuántos canales tienen *Ahora*, cuáles de los principales (Telefe, El Trece, TN, América, TV Pública, A24…) tienen guía y cuáles no están en la lista.
+
 ---
 
 ## Cómo está hecha
@@ -285,6 +296,7 @@ Decisiones de diseño:
 
 | Versión | Cambios |
 |---|---|
+| **2.3** | **Guía argentina nueva** ([epg-argentina](https://github.com/norbeex34/epg-argentina)): suma TN, A24, Canal 26, El Nueve, Net TV, Encuentro y DeporTV; epgshare01 queda de respaldo. Ya no se repiten programas cuando la guía trae varias variantes del mismo canal, y la TV Pública se reconoce aunque venga sin identificador |
 | **2.2** | Botón **Chromecast / TV** en la primera fila del menú |
 | **2.1** | Menú nuevo con íconos (hoja que sube en el celular), ajustes con interruptores, pestaña **⚽ Fútbol**, guía con pestañas redondeadas |
 | **2.0** | **Estado y diagnóstico** compartible, canales caídos ocultos o al final, **volver al canal anterior**, **temporizador de apagado**, seguir con el último canal al abrir |
@@ -303,6 +315,6 @@ Decisiones de diseño:
 ## Créditos y aviso legal
 
 - Listas: [iptv-org](https://github.com/iptv-org/iptv), [Free-TV/IPTV](https://github.com/Free-TV/IPTV), [IPTV4FREE](https://github.com/searadacunha/IPTV4FREE), [M3UPT](https://m3upt.com), [BuddyChewChew/pluto](https://github.com/BuddyChewChew/pluto).
-- Guías: [i.mjh.nz (Matt Huisman)](https://github.com/matthuisman/i.mjh.nz), [epgshare01](https://epgshare01.online).
+- Guías: [i.mjh.nz (Matt Huisman)](https://github.com/matthuisman/i.mjh.nz), [epg-argentina](https://github.com/norbeex34/epg-argentina), [epgshare01](https://epgshare01.online).
 
 **TV Canales no aloja ni retransmite contenido propio.** Solo reproduce direcciones públicas que figuran en listas de terceros, tal como lo haría cualquier reproductor (VLC, Kodi…). Los canales, marcas y logos pertenecen a sus dueños. Si alguna señal no debería estar disponible, el reclamo corresponde a la lista de origen. Usala respetando las leyes de tu país.
