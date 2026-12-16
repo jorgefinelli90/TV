@@ -114,6 +114,18 @@ public final class ChannelOrder {
         return t;
     }
 
+    /** Hasta 3 iniciales del nombre, para el recuadro sin logo (ej. "Canal 26 (720p)" -> "C2"). */
+    public static String initials(String name) {
+        String n = norm(name);
+        StringBuilder b = new StringBuilder();
+        for (String w : n.split(" ")) {
+            if (w.length() > 0 && b.length() < 3) {
+                b.append(Character.toUpperCase(w.charAt(0)));
+            }
+        }
+        return b.toString();
+    }
+
     /** true si el tvg-id termina en el código de país "ar" (ej. "Telefe.ar" o "Telefe.ar@SD"). */
     static boolean isArgentineId(String id) {
         if (id == null) {

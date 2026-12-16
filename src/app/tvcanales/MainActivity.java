@@ -984,7 +984,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
             // la pestaña elegida estaba vacía (sus canales vienen de otra fuente): se vuelve a ella cuando ya no lo está,
             // siempre que el canal que se está mirando también esté ahí
             List<M3u.Channel> w = buildTab(want, keep);
-            if (!w.isEmpty() && (keep == null || !started || indexOfKey(w, Sources.keyOf(keep), -1) >= 0)) {
+            if (!w.isEmpty() && (keep == null || !started || Sources.indexOfKey(w, Sources.keyOf(keep), -1) >= 0)) {
                 activeTab = want;
             }
         }
@@ -994,7 +994,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
             l = buildTab(Tabs.ALL, keep);
         }
         channels = l;
-        current = keep == null ? 0 : Math.max(0, indexOfKey(l, Sources.keyOf(keep), Math.min(current, l.size() - 1)));
+        current = keep == null ? 0 : Math.max(0, Sources.indexOfKey(l, Sources.keyOf(keep), Math.min(current, l.size() - 1)));
     }
 
     /** Pasa a la pestaña [tab] parado en [keep]. */
@@ -1006,7 +1006,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
         activeTab = tab;
         prefs.edit().putInt("tab", tab).apply();
         channels = l;
-        current = keep == null ? 0 : Math.max(0, indexOfKey(l, Sources.keyOf(keep), 0));
+        current = keep == null ? 0 : Math.max(0, Sources.indexOfKey(l, Sources.keyOf(keep), 0));
     }
 
     private boolean hideDead() {
@@ -1057,9 +1057,9 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
             showOsd("Todavía no hay un canal anterior", false);
             return;
         }
-        int idx = indexOfKey(channels, prevKey, -1);
+        int idx = Sources.indexOfKey(channels, prevKey, -1);
         if (idx < 0) {
-            int a = indexOfKey(allChannels, prevKey, -1);
+            int a = Sources.indexOfKey(allChannels, prevKey, -1);
             if (a < 0) {
                 showOsd("El canal anterior ya no está en la lista", false);
                 return;
@@ -1157,12 +1157,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
     }
 
     private static String age(File f) {
-        if (!f.exists()) {
-            return "sin copia";
-        }
-        long min = Math.max(0, (System.currentTimeMillis() - f.lastModified()) / 60000);
-        String a = min < 60 ? min + " min" : min / 60 + " h";
-        return String.format(java.util.Locale.ROOT, "%.1f MB, de hace %s", f.length() / 1048576.0, a);
+        return Labels.fileAge(f.exists(), f.length(), System.currentTimeMillis() - f.lastModified());
     }
 
     private String diagText() {
@@ -1325,15 +1320,6 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
         }
     }
 
-    private static int indexOfKey(List<M3u.Channel> l, String key, int fallback) {
-        for (int i = 0; i < l.size(); i++) {
-            if (Sources.keyOf(l.get(i)).equals(key)) {
-                return i;
-            }
-        }
-        return fallback;
-    }
-
     private static List<M3u.Channel> variants(M3u.Channel c) {
         List<M3u.Channel> l = new ArrayList<M3u.Channel>(1 + c.alts.size());
         l.add(c);
@@ -1482,11 +1468,11 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
         if (!started && !casting && prefs.getBoolean("resumeLast", true) && !recents.isEmpty()) {
             // …salvo que se siga con el último canal visto
             String last = recents.get(0);
-            int idx = indexOfKey(channels, last, -1);
+            int idx = Sources.indexOfKey(channels, last, -1);
             if (idx >= 0) {
                 current = idx;
             } else {
-                int a = indexOfKey(allChannels, last, -1);
+                int a = Sources.indexOfKey(allChannels, last, -1);
                 if (a >= 0) {
                     useTab(Tabs.ALL, allChannels.get(a));
                 } else { // puede venir de otra fuente, que se carga enseguida
@@ -1901,8 +1887,8 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
         setAll(merged);
         if (waitingResume && !recents.isEmpty()) {
             String key = recents.get(0);
-            int idx = indexOfKey(channels, key, -1);
-            int a = idx >= 0 ? -1 : indexOfKey(allChannels, key, -1);
+            int idx = Sources.indexOfKey(channels, key, -1);
+            int a = idx >= 0 ? -1 : Sources.indexOfKey(allChannels, key, -1);
             if (idx >= 0 || a >= 0 || last) {
                 if (idx >= 0) {
                     current = idx;
@@ -3239,7 +3225,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
             Epg.Prog[] nn = Epg.nowNext(progsOf(c), System.currentTimeMillis());
             cell.now.setText(nn[0] != null ? "▶ " + nn[0].title : "");
             cell.now.setVisibility(nn[0] != null ? View.VISIBLE : View.GONE);
-            cell.initials.setText(initials(c.name));
+            cell.initials.setText(ChannelOrder.initials(c.name));
             logos.load(c.logo, cell.logo);
             cell.root.setAlpha(dead ? 0.55f : 1f);
             return cell.root;
@@ -3295,17 +3281,6 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
             root.addView(now);
             root.setTag(this);
         }
-    }
-
-    private static String initials(String name) {
-        String n = ChannelOrder.norm(name);
-        StringBuilder b = new StringBuilder();
-        for (String w : n.split(" ")) {
-            if (w.length() > 0 && b.length() < 3) {
-                b.append(Character.toUpperCase(w.charAt(0)));
-            }
-        }
-        return b.toString();
     }
 
     // ------------------------------------------------------------------ menú
@@ -3608,7 +3583,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
         boolean fav = c != null && isFavorite(c);
         tiles.add(tile(fav ? "💛" : "⭐", fav ? "Quitar fav." : "Favorito", c != null, choose(d, M_FAV)));
         tiles.add(tile("📅", "Programa", c != null && progsOf(c) != null, choose(d, M_SCHEDULE)));
-        boolean hasPrev = prevKey != null && indexOfKey(allChannels, prevKey, -1) >= 0;
+        boolean hasPrev = prevKey != null && Sources.indexOfKey(allChannels, prevKey, -1) >= 0;
         tiles.add(tile("↩️", "Anterior", hasPrev, choose(d, M_PREV)));
         if (pipSupported() && !casting) {
             tiles.add(tile("🖼️", "Flotante", true, choose(d, M_PIP)));

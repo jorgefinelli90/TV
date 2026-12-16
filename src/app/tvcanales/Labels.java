@@ -89,4 +89,17 @@ public final class Labels {
         }
         return false;
     }
+
+    /**
+     * Tamaño y antigüedad de una copia guardada, para el diagnóstico: "3.2 MB, de hace 45 min".
+     * [ageMs] es cuánto pasó desde que se guardó (si es negativo, por un reloj atrasado, cuenta como 0).
+     */
+    public static String fileAge(boolean exists, long bytes, long ageMs) {
+        if (!exists) {
+            return "sin copia";
+        }
+        long min = Math.max(0, ageMs / 60000);
+        String a = min < 60 ? min + " min" : min / 60 + " h";
+        return String.format(Locale.ROOT, "%.1f MB, de hace %s", bytes / 1048576.0, a);
+    }
 }
