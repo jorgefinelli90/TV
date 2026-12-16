@@ -16,8 +16,8 @@ if [ "${1:-}" = "test" ]; then
   javac --release 8 -Xlint:-options -d $OUT/test src/app/tvcanales/M3u.java src/app/tvcanales/Labels.java src/app/tvcanales/ChannelOrder.java \
     src/app/tvcanales/StreamProbe.java src/app/tvcanales/MiniJson.java src/app/tvcanales/CastClient.java \
     src/app/tvcanales/StreamProxy.java src/app/tvcanales/CastController.java \
-    src/app/tvcanales/CastTarget.java src/app/tvcanales/DlnaClient.java src/app/tvcanales/SsdpDiscovery.java src/app/tvcanales/Sources.java src/app/tvcanales/Tabs.java src/app/tvcanales/Grilla.java src/app/tvcanales/Epg.java src/app/tvcanales/RemoteHealth.java src/app/tvcanales/Filters.java src/app/tvcanales/Preload.java src/app/tvcanales/Update.java src/app/tvcanales/Streaming.java \
-    test/M3uTest.java test/StreamProbeTest.java test/CastTest.java test/DlnaTest.java test/SourcesTest.java test/EpgTest.java test/FiltersTest.java test/PreloadTest.java test/UpdateTest.java test/GrillaTest.java test/StreamingTest.java test/OrderTest.java
+    src/app/tvcanales/CastTarget.java src/app/tvcanales/DlnaClient.java src/app/tvcanales/SsdpDiscovery.java src/app/tvcanales/Sources.java src/app/tvcanales/Tabs.java src/app/tvcanales/Grilla.java src/app/tvcanales/Epg.java src/app/tvcanales/RemoteHealth.java src/app/tvcanales/Filters.java src/app/tvcanales/Preload.java src/app/tvcanales/Update.java src/app/tvcanales/Streaming.java src/app/tvcanales/Reminders.java \
+    test/M3uTest.java test/StreamProbeTest.java test/CastTest.java test/DlnaTest.java test/SourcesTest.java test/EpgTest.java test/FiltersTest.java test/PreloadTest.java test/UpdateTest.java test/GrillaTest.java test/StreamingTest.java test/OrderTest.java test/RemindersTest.java
   # certificado de mentira para el "Chromecast" de las pruebas
   keytool -genkeypair -keystore $OUT/test/fake.jks -storepass changeit -keypass changeit -alias fake \
     -keyalg RSA -keysize 2048 -validity 30 -dname "CN=fake-chromecast" >/dev/null 2>&1
@@ -34,6 +34,7 @@ if [ "${1:-}" = "test" ]; then
   java -Dreal.ar="${REAL_AR:-}" -Dreal.freetv="${REAL_FREETV:-}" -cp $OUT/test GrillaTest
   java -cp $OUT/test OrderTest
   java -cp $OUT/test StreamingTest
+  java -cp $OUT/test RemindersTest
   exit 0
 fi
 

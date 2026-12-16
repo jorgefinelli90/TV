@@ -167,6 +167,12 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
     private String lastRenderedKey;
     private String prevKey;
     private boolean waitingResume;
+    /** El canal que se busca al cargar la lista (el último visto, o el de un aviso que se tocó). */
+    private String resumeKey;
+    /** Canal pedido desde la notificación de "Avisame cuando empiece", hasta que la lista esté cargada. */
+    private String openKey;
+    private boolean resumeFromReminder;
+    private List<Reminders.Reminder> reminders = new ArrayList<Reminders.Reminder>();
     private long sleepAt;
     private boolean sleepWarned;
     private final java.util.ArrayDeque<String> diag = new java.util.ArrayDeque<String>();
@@ -271,6 +277,10 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
         public void run() {
             if (waitingResume) { // el último canal no apareció a tiempo: se arranca con el primero
                 waitingResume = false;
+                if (resumeFromReminder) {
+                    resumeFromReminder = false;
+                    showOsd("El canal del aviso ya no está en la lista", false);
+                }
                 maybeStart();
             }
         }
@@ -459,6 +469,9 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
             activeTab = Tabs.ALL;
         }
         logos = new LogoLoader(getCacheDir(), dp(96));
+        ReminderReceiver.reschedule(this); // las alarmas no sobreviven a un reinicio del equipo
+        reminders = Reminders.decode(prefs.getString(ReminderReceiver.PREF, ""));
+        openKey = keyFrom(getIntent());
 
         buildUi();
         registerPipReceiver();
@@ -659,6 +672,53 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         setContentView(root);
+    }
+
+    /** El canal que pide la notificación de un aviso, o null. */
+    private static String keyFrom(Intent i) {
+        if (i == null || !ReminderReceiver.ACTION_OPEN.equals(i.getAction())) {
+            return null;
+        }
+        String k = i.getStringExtra(ReminderReceiver.EXTRA_KEY);
+        return k == null || k.isEmpty() ? null : k;
+    }
+
+    /** Se tocó la notificación de un aviso con la app ya abierta. */
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        String key = keyFrom(intent);
+        if (key == null) {
+            return;
+        }
+        if (allChannels.isEmpty()) {
+            openKey = key; // se abre cuando termine de cargar la lista
+            return;
+        }
+        openByKey(key);
+    }
+
+    private void openByKey(String key) {
+        int idx = indexOfKey(channels, key, -1);
+        if (idx < 0) {
+            int a = indexOfKey(allChannels, key, -1);
+            if (a < 0) {
+                showOsd("El canal del aviso ya no está en la lista", false);
+                return;
+            }
+            useTab(Tabs.ALL, allChannels.get(a));
+            idx = current;
+        }
+        if (searchOpen) {
+            closeSearch();
+        }
+        current = idx; // si la app estaba en segundo plano, arranca con este al volver
+        direction = 1;
+        skipChain = 0;
+        statusRetry = false;
+        hideStatus();
+        go(idx);
     }
 
     @Override
@@ -1503,9 +1563,12 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
         baseStatus = r.channels.size() + " canales";
         log("Lista principal: " + r.channels.size() + " canales");
         current = 0; // el primero de la pestaña (en "Todo" y "Argentina": El Trece)…
-        if (!started && !casting && prefs.getBoolean("resumeLast", true) && !recents.isEmpty()) {
-            // …salvo que se siga con el último canal visto
-            String last = recents.get(0);
+        boolean fromReminder = openKey != null; // …salvo que se haya tocado un aviso…
+        String want = fromReminder ? openKey
+                : prefs.getBoolean("resumeLast", true) && !recents.isEmpty() ? recents.get(0) : null; // …o el último visto
+        openKey = null;
+        if (!started && !casting && want != null) {
+            String last = want;
             int idx = indexOfKey(channels, last, -1);
             if (idx >= 0) {
                 current = idx;
@@ -1514,6 +1577,8 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
                 if (a >= 0) {
                     useTab(Tabs.ALL, allChannels.get(a));
                 } else { // puede venir de otra fuente, que se carga enseguida
+                    resumeKey = last;
+                    resumeFromReminder = fromReminder;
                     waitingResume = true;
                     handler.postDelayed(resumeTimeout, 6000);
                 }
@@ -1774,7 +1839,9 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
         long now = System.currentTimeMillis();
         List<Epg.Prog> l = Epg.upcoming(progsOf(c), now, 10);
         LinearLayout box = sheetBox();
-        sheetTitle(box, "📅  " + c.name, l.isEmpty() ? null : "Lo que está en el aire y lo que sigue");
+        boolean later = !l.isEmpty() && l.get(l.size() - 1).start > now;
+        sheetTitle(box, "📅  " + c.name, l.isEmpty() ? null
+                : later ? "Tocá un programa que viene y te aviso cuando empiece" : "Lo que está en el aire y lo que sigue");
         View first = null;
         for (int i = 0; i < l.size(); i++) {
             Epg.Prog p = l.get(i);
@@ -1784,7 +1851,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
             } else if (i == 1 && l.get(0).start <= now) {
                 sectionLabel(box, "Después");
             }
-            View b = progBlock(p, isNow);
+            View b = progBlock(c, p, isNow);
             addRow(box, b);
             if (first == null) {
                 first = b;
@@ -1805,16 +1872,27 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
         }
     }
 
-    /** Un programa en la hoja de programación: horario arriba, título, y la descripción si está en el aire. */
-    private View progBlock(Epg.Prog p, boolean isNow) {
+    /**
+     * Un programa en la hoja de programación: horario arriba, título, y la descripción si está en el aire. Los que
+     * todavía no empezaron se tocan para que avise cuando arranquen (y otra vez para dejar de avisar).
+     */
+    private View progBlock(final M3u.Channel c, final Epg.Prog p, boolean isNow) {
         LinearLayout b = new LinearLayout(this);
         b.setOrientation(LinearLayout.VERTICAL);
         b.setPadding(dp(14), dp(isTv ? 14 : 12), dp(14), dp(isTv ? 14 : 12));
-        b.setBackground(isTv ? pressable(TILE, 14) : round(TILE, 14));
+        b.setBackground(isTv || !isNow ? pressable(TILE, 14) : round(TILE, 14));
         b.setFocusable(isTv); // en la TV, para poder bajar por la lista con el control
-        TextView time = new TextView(this);
-        time.setText((isNow ? "▶  " : "") + hm.format(new java.util.Date(p.start)) + " – " + hm.format(new java.util.Date(p.stop)));
-        time.setTextColor(isNow ? ACCENT : Color.argb(150, 255, 255, 255));
+        final TextView time = new TextView(this);
+        setProgTime(time, c, p, isNow);
+        if (!isNow) {
+            b.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    toggleReminder(c, p);
+                    setProgTime(time, c, p, false);
+                }
+            });
+        }
         time.setTextSize(isTv ? 14 : 12);
         b.addView(time);
         TextView title = new TextView(this);
@@ -1835,6 +1913,48 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
             b.addView(desc);
         }
         return b;
+    }
+
+    /** La línea del horario: "▶" si está en el aire, "🔔 Te aviso" si está marcado. */
+    private void setProgTime(TextView time, M3u.Channel c, Epg.Prog p, boolean isNow) {
+        boolean set = !isNow && Reminders.isSet(reminders, Sources.keyOf(c), p.start);
+        time.setText((isNow ? "▶  " : "") + hm.format(new java.util.Date(p.start)) + " – "
+                + hm.format(new java.util.Date(p.stop)) + (set ? "   🔔 Te aviso" : ""));
+        time.setTextColor(isNow || set ? ACCENT : Color.argb(150, 255, 255, 255));
+    }
+
+    /** "Avisame cuando empiece": marca o desmarca el programa y deja programada la alarma. */
+    private void toggleReminder(M3u.Channel c, Epg.Prog p) {
+        String key = Sources.keyOf(c);
+        // lo último guardado (si sonó un aviso con la app abierta, ya no está en la lista)
+        reminders = Reminders.decode(prefs.getString(ReminderReceiver.PREF, ""));
+        if (Reminders.isSet(reminders, key, p.start)) {
+            reminders = Reminders.remove(reminders, key, p.start);
+            toast("Listo, no te aviso de " + p.title);
+        } else {
+            if (p.start <= System.currentTimeMillis()) {
+                return;
+            }
+            reminders = Reminders.add(reminders, new Reminders.Reminder(key, c.name, p.title, p.start, p.stop));
+            toast("Te aviso cuando empiece " + p.title + " (" + hm.format(new java.util.Date(p.start)) + ")");
+            askNotifications();
+        }
+        prefs.edit().putString(ReminderReceiver.PREF, Reminders.encode(reminders)).apply();
+        ReminderReceiver.schedule(this, reminders);
+    }
+
+    /** En Android 13 o más hay que pedir permiso para mostrar notificaciones (una sola vez). */
+    private void askNotifications() {
+        if (Build.VERSION.SDK_INT < 33
+                || checkSelfPermission("android.permission.POST_NOTIFICATIONS") == PackageManager.PERMISSION_GRANTED) {
+            return;
+        }
+        if (!prefs.getBoolean("askedNotifRem", false)) {
+            prefs.edit().putBoolean("askedNotifRem", true).apply();
+            requestPermissions(new String[] {"android.permission.POST_NOTIFICATIONS"}, 2);
+        } else {
+            toast("Para recibir el aviso, activá las notificaciones de TV Canales en Ajustes");
+        }
     }
 
     // ------------------------------------------------------------------ otras fuentes de canales
@@ -1932,8 +2052,8 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
             return; // quedó vieja (hubo otra carga) o no cambia nada
         }
         setAll(merged);
-        if (waitingResume && !recents.isEmpty()) {
-            String key = recents.get(0);
+        if (waitingResume && resumeKey != null) {
+            String key = resumeKey;
             int idx = indexOfKey(channels, key, -1);
             int a = idx >= 0 ? -1 : indexOfKey(allChannels, key, -1);
             if (idx >= 0 || a >= 0 || last) {
@@ -1942,7 +2062,11 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
                 } else if (a >= 0) {
                     useTab(Tabs.ALL, allChannels.get(a));
                 }
+                if (idx < 0 && a < 0 && resumeFromReminder) {
+                    showOsd("El canal del aviso ya no está en la lista", false);
+                }
                 waitingResume = false;
+                resumeFromReminder = false;
                 handler.removeCallbacks(resumeTimeout);
                 maybeStart();
             }
