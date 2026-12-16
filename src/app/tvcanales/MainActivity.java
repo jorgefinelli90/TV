@@ -23,12 +23,14 @@ import android.net.NetworkInfo;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.TextWatcher;
 import android.view.GestureDetector;
+import android.view.DragEvent;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
@@ -810,6 +812,9 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
     @Override
     public boolean dispatchKeyEvent(KeyEvent e) {
         int code = e.getKeyCode();
+        if (searchOpen && remoteArrange(e)) {
+            return true;
+        }
         if (casting && !searchOpen && (code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN)) {
             if (e.getAction() == KeyEvent.ACTION_DOWN) {
                 changeVolume(code == KeyEvent.KEYCODE_VOLUME_UP ? 1 : -1);
@@ -1234,7 +1239,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
                 .append(hideDead() ? " · los sin señal están ocultos" : "").append('\n');
         b.append("Chequeo IPTV4FREE: ").append(healthStatus).append("\n");
         b.append("Pestañas:");
-        for (int t : Tabs.ORDER) {
+        for (int t : tabOrder) {
             b.append(' ').append(Tabs.NAMES[t]).append(' ').append(Tabs.build(t, allChannels, favorites, recents).size());
             b.append(t == Tabs.ALL ? "" : " ·");
         }
@@ -1541,7 +1546,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
         c.setConnectTimeout(10000);
         c.setReadTimeout(20000);
         c.setUseCaches(false);
-        c.setRequestProperty("User-Agent", "TVCanales/3.2");
+        c.setRequestProperty("User-Agent", "TVCanales/3.3");
         if (accept != null) {
             c.setRequestProperty("Accept", accept);
         }
@@ -2983,14 +2988,15 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
         panel.addView(bar);
 
         // pestañas
-        HorizontalScrollView tabsScroll = new HorizontalScrollView(this);
+        tabsScroll = new HorizontalScrollView(this);
         tabsScroll.setHorizontalScrollBarEnabled(false);
-        LinearLayout tabsRow = new LinearLayout(this);
+        tabsRow = new LinearLayout(this);
         tabsRow.setOrientation(LinearLayout.HORIZONTAL);
         tabsRow.setPadding(dp(10), 0, dp(10), dp(6));
         tabViews = new TextView[Tabs.NAMES.length];
-        for (int o = 0; o < Tabs.ORDER.length; o++) {
-            final int tab = Tabs.ORDER[o];
+        tabOrder = Tabs.parseOrder(prefs.getString("tabOrder", null));
+        for (int o = 0; o < tabOrder.length; o++) {
+            final int tab = tabOrder[o];
             final int i = tab;
             TextView t = new TextView(this);
             t.setText(Tabs.ICONS[i] + "  " + Tabs.NAMES[i]);
@@ -3009,8 +3015,20 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
             tlp.rightMargin = dp(6);
             tabsRow.addView(t, tlp);
             tabViews[i] = t;
+            holdToDrag(t, new Runnable() {
+                @Override
+                public void run() {
+                    startTabDrag(tab);
+                }
+            });
         }
         tabsScroll.addView(tabsRow);
+        tabsScroll.setOnDragListener(new View.OnDragListener() {
+            @Override
+            public boolean onDrag(View v, DragEvent ev) {
+                return onTabDrag(ev);
+            }
+        });
         panel.addView(tabsScroll);
 
         LinearLayout chips = new LinearLayout(this);
@@ -3057,9 +3075,19 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
         grid.setOnItemLongClickListener(new AdapterView.OnItemLongClickListener() {
             @Override
             public boolean onItemLongClick(AdapterView<?> parent, View view, int position, long id) {
+                if (guideTab == Tabs.FAVORITES) {
+                    return true; // en Favoritos, mantener apretado (1 s) es para acomodar: ver holdToDragGrid
+                }
                 toggleFavorite(adapter.items.get(position));
                 adapter.notifyDataSetChanged();
                 return true;
+            }
+        });
+        holdToDragGrid();
+        grid.setOnDragListener(new View.OnDragListener() {
+            @Override
+            public boolean onDrag(View v, DragEvent ev) {
+                return onFavDrag(ev);
             }
         });
         gridBox.addView(grid, new FrameLayout.LayoutParams(
@@ -3072,8 +3100,404 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
         guideEmpty.setVisibility(View.GONE);
         gridBox.addView(guideEmpty, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+        trashZone = new TextView(this);
+        trashZone.setText("🗑  Soltalo acá para quitarlo de favoritos");
+        trashZone.setTextColor(Color.WHITE);
+        trashZone.setTextSize(isTv ? 18 : 15);
+        trashZone.setGravity(Gravity.CENTER);
+        trashZone.setPadding(dp(12), dp(16), dp(12), dp(16));
+        trashZone.setBackground(round(Color.argb(235, 70, 40, 44), 16));
+        trashZone.setVisibility(View.GONE);
+        trashZone.setOnDragListener(new View.OnDragListener() {
+            @Override
+            public boolean onDrag(View v, DragEvent ev) {
+                return onTrashDrag(ev);
+            }
+        });
+        FrameLayout.LayoutParams trashLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP);
+        trashLp.setMargins(dp(10), dp(2), dp(10), 0);
+        gridBox.addView(trashZone, trashLp);
         panel.addView(gridBox, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         return panel;
+    }
+
+    // ------------------------------------------------------------------ acomodar pestañas y favoritos
+
+    /** Cuánto hay que mantener apretado para empezar a arrastrar. */
+    private static final int HOLD_MS = 1000;
+    private HorizontalScrollView tabsScroll;
+    private LinearLayout tabsRow;
+    /** Orden de las pestañas en la barra (se guarda en "tabOrder"). */
+    private int[] tabOrder = Tabs.ORDER;
+    private TextView trashZone;
+    /** Favorito que se está arrastrando (null: ninguno). */
+    private String dragFavKey;
+    /** Pestaña que se está arrastrando (-1: ninguna). */
+    private int dragTab = -1;
+    /** Con el control remoto: 1 = moviendo una pestaña, 2 = moviendo un favorito. */
+    private int remoteMove;
+    private long okDownAt;
+    private boolean okHoldDone;
+
+    /** Mantener apretado [v] HOLD_MS sin mover el dedo => [start]. El toque corto y el deslizar siguen andando igual. */
+    private void holdToDrag(final View v, final Runnable start) {
+        final int slop = android.view.ViewConfiguration.get(this).getScaledTouchSlop();
+        final float[] down = new float[2];
+        final Runnable fire = new Runnable() {
+            @Override
+            public void run() {
+                v.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
+                start.run();
+            }
+        };
+        v.setOnTouchListener(new View.OnTouchListener() {
+            @Override
+            public boolean onTouch(View view, MotionEvent e) {
+                switch (e.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        down[0] = e.getRawX();
+                        down[1] = e.getRawY();
+                        if (view == grid) {
+                            gridDownPos = grid.pointToPosition((int) e.getX(), (int) e.getY());
+                        }
+                        handler.postDelayed(fire, HOLD_MS);
+                        break;
+                    case MotionEvent.ACTION_MOVE:
+                        if (Math.abs(e.getRawX() - down[0]) > slop || Math.abs(e.getRawY() - down[1]) > slop) {
+                            handler.removeCallbacks(fire);
+                        }
+                        break;
+                    default:
+                        handler.removeCallbacks(fire);
+                        break;
+                }
+                return false;
+            }
+        });
+    }
+
+    /** Canal de la grilla donde empezó el último toque. */
+    private int gridDownPos = AdapterView.INVALID_POSITION;
+
+    /** En la pestaña Favoritos, mantener apretado un canal de la grilla HOLD_MS lo levanta para acomodarlo. */
+    private void holdToDragGrid() {
+        holdToDrag(grid, new Runnable() {
+            @Override
+            public void run() {
+                int p = gridDownPos;
+                if (guideTab != Tabs.FAVORITES || p == AdapterView.INVALID_POSITION || p >= adapter.items.size()) {
+                    return;
+                }
+                View cell = grid.getChildAt(p - grid.getFirstVisiblePosition());
+                if (cell != null) {
+                    startFavDrag(adapter.items.get(p), cell);
+                }
+            }
+        });
+    }
+
+    private void startTabDrag(int tab) {
+        if (dragTab >= 0 || dragFavKey != null) {
+            return;
+        }
+        TextView t = tabViews[tab];
+        dragTab = tab;
+        t.startDrag(android.content.ClipData.newPlainText("pestaña", Tabs.NAMES[tab]), new View.DragShadowBuilder(t),
+                "tab", 0);
+        t.setAlpha(0.3f);
+        toast("Arrastrá " + Tabs.NAMES[tab] + " a su nuevo lugar");
+    }
+
+    private boolean onTabDrag(DragEvent ev) {
+        if (dragTab < 0) {
+            return false;
+        }
+        switch (ev.getAction()) {
+            case DragEvent.ACTION_DRAG_STARTED:
+                return "tab".equals(ev.getLocalState());
+            case DragEvent.ACTION_DRAG_LOCATION: {
+                float x = ev.getX();
+                int w = tabsScroll.getWidth();
+                if (x < dp(48)) {
+                    tabsScroll.scrollBy(-dp(18), 0); // cerca del borde: la barra se corre sola
+                } else if (x > w - dp(48)) {
+                    tabsScroll.scrollBy(dp(18), 0);
+                }
+                float rowX = x + tabsScroll.getScrollX();
+                for (int i = 0; i < tabsRow.getChildCount(); i++) {
+                    View c = tabsRow.getChildAt(i);
+                    if (rowX >= c.getLeft() && rowX < c.getRight()) {
+                        placeTab(dragTab, i);
+                        break;
+                    }
+                }
+                return true;
+            }
+            case DragEvent.ACTION_DROP:
+                return true;
+            case DragEvent.ACTION_DRAG_ENDED:
+                tabViews[dragTab].setAlpha(1f);
+                dragTab = -1;
+                saveTabOrder();
+                return true;
+            default:
+                return true;
+        }
+    }
+
+    /** Lleva la pestaña [tab] al lugar [to] de la barra. */
+    private void placeTab(int tab, int to) {
+        int from = -1;
+        for (int i = 0; i < tabOrder.length; i++) {
+            if (tabOrder[i] == tab) {
+                from = i;
+            }
+        }
+        if (from < 0 || from == to || to < 0 || to >= tabOrder.length) {
+            return;
+        }
+        tabOrder = Tabs.move(tabOrder, from, to);
+        View v = tabsRow.getChildAt(from);
+        tabsRow.removeViewAt(from);
+        tabsRow.addView(v, to);
+    }
+
+    private void saveTabOrder() {
+        prefs.edit().putString("tabOrder", Tabs.orderToString(tabOrder)).apply();
+    }
+
+    private void startFavDrag(M3u.Channel c, View cell) {
+        if (dragTab >= 0 || dragFavKey != null) {
+            return;
+        }
+        dragFavKey = Sources.keyOf(c);
+        cell.startDrag(android.content.ClipData.newPlainText("canal", c.name), new View.DragShadowBuilder(cell), "fav", 0);
+        trashZone.setVisibility(View.VISIBLE);
+        adapter.notifyDataSetChanged();
+    }
+
+    private boolean onFavDrag(DragEvent ev) {
+        if (dragFavKey == null) {
+            return false;
+        }
+        switch (ev.getAction()) {
+            case DragEvent.ACTION_DRAG_STARTED:
+                return "fav".equals(ev.getLocalState());
+            case DragEvent.ACTION_DRAG_LOCATION: {
+                int y = (int) ev.getY();
+                if (y < dp(56)) {
+                    grid.smoothScrollBy(-dp(30), 60); // cerca del borde: la grilla se corre sola
+                } else if (y > grid.getHeight() - dp(56)) {
+                    grid.smoothScrollBy(dp(30), 60);
+                }
+                int p = grid.pointToPosition((int) ev.getX(), y);
+                if (p != AdapterView.INVALID_POSITION && p < adapter.items.size()) {
+                    moveFavoriteOnto(Sources.keyOf(adapter.items.get(p)));
+                }
+                return true;
+            }
+            case DragEvent.ACTION_DROP:
+                return true;
+            case DragEvent.ACTION_DRAG_ENDED:
+                finishFavDrag();
+                return true;
+            default:
+                return true;
+        }
+    }
+
+    /** El favorito que se arrastra pasa al lugar del de [targetKey]. */
+    private void moveFavoriteOnto(String targetKey) {
+        if (dragFavKey == null || dragFavKey.equals(targetKey)) {
+            return;
+        }
+        List<String> l = Tabs.moveKey(favorites, dragFavKey, targetKey);
+        if (l == favorites) {
+            return;
+        }
+        favorites = l;
+        // se rehace la lista sin volver a verificar los canales (esto pasa muchas veces mientras se arrastra)
+        guideList = Tabs.build(Tabs.FAVORITES, allChannels, favorites, recents);
+        guideNorm = new String[guideList.size()];
+        for (int i = 0; i < guideNorm.length; i++) {
+            guideNorm[i] = ChannelOrder.norm(guideList.get(i).name);
+        }
+        int first = grid.getFirstVisiblePosition();
+        refilter();
+        grid.setSelection(first);
+    }
+
+    private boolean onTrashDrag(DragEvent ev) {
+        if (dragFavKey == null) {
+            return false;
+        }
+        switch (ev.getAction()) {
+            case DragEvent.ACTION_DRAG_STARTED:
+                return "fav".equals(ev.getLocalState());
+            case DragEvent.ACTION_DRAG_ENTERED:
+                trashZone.setBackground(round(Color.rgb(200, 60, 60), 16));
+                return true;
+            case DragEvent.ACTION_DRAG_EXITED:
+                trashZone.setBackground(round(Color.argb(235, 70, 40, 44), 16));
+                return true;
+            case DragEvent.ACTION_DROP: {
+                String k = dragFavKey;
+                for (M3u.Channel c : guideList) {
+                    if (Sources.keyOf(c).equals(k)) {
+                        toggleFavorite(c); // quitado
+                        break;
+                    }
+                }
+                return true;
+            }
+            case DragEvent.ACTION_DRAG_ENDED:
+                trashZone.setBackground(round(Color.argb(235, 70, 40, 44), 16));
+                trashZone.setVisibility(View.GONE);
+                return true;
+            default:
+                return true;
+        }
+    }
+
+    /** Terminó el arrastre: se guarda el orden y, si se está mirando Favoritos, el cambio de canal sigue el orden nuevo. */
+    private void finishFavDrag() {
+        if (dragFavKey == null) {
+            return;
+        }
+        dragFavKey = null;
+        trashZone.setVisibility(View.GONE);
+        trashZone.setBackground(round(Color.argb(235, 70, 40, 44), 16));
+        writeKeys("favs", favorites);
+        if (activeTab == Tabs.FAVORITES && !channels.isEmpty()) {
+            useTab(Tabs.FAVORITES, channels.get(current));
+        }
+        int first = grid.getFirstVisiblePosition();
+        loadGuide(guideTab);
+        grid.setSelection(first);
+    }
+
+    // ---- con el control remoto: mantener OK 1 s sobre una pestaña o un favorito, ◀▶▲▼ para moverlo, OK para dejarlo
+
+    /** Teclas de la guía para acomodar. true si la tecla se usó acá. */
+    private boolean remoteArrange(KeyEvent e) {
+        int code = e.getKeyCode();
+        boolean ok = code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER
+                || code == KeyEvent.KEYCODE_NUMPAD_ENTER;
+        if (remoteMove != 0) {
+            if (e.getAction() == KeyEvent.ACTION_UP) {
+                if (ok && okHoldDone) {
+                    okHoldDone = false; // el OK que empezó a mover: no hace nada al soltarse
+                }
+                return true;
+            }
+            if (ok || code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_ESCAPE) {
+                if (e.getRepeatCount() == 0) {
+                    endRemoteMove();
+                }
+                return true;
+            }
+            int dx = code == KeyEvent.KEYCODE_DPAD_LEFT ? -1 : code == KeyEvent.KEYCODE_DPAD_RIGHT ? 1 : 0;
+            int dy = code == KeyEvent.KEYCODE_DPAD_UP ? -1 : code == KeyEvent.KEYCODE_DPAD_DOWN ? 1 : 0;
+            if (dx != 0 || dy != 0) {
+                remoteStep(dx, dy);
+            }
+            return true;
+        }
+        if (!ok) {
+            return false;
+        }
+        if (e.getAction() == KeyEvent.ACTION_DOWN) {
+            if (e.getRepeatCount() == 0) {
+                okDownAt = SystemClock.uptimeMillis();
+                okHoldDone = false;
+                return false;
+            }
+            if (!okHoldDone && SystemClock.uptimeMillis() - okDownAt >= HOLD_MS && startRemoteMove()) {
+                okHoldDone = true;
+                return true;
+            }
+            return okHoldDone || guideTab == Tabs.FAVORITES && getCurrentFocus() == grid;
+        }
+        if (e.getAction() == KeyEvent.ACTION_UP && okHoldDone) {
+            okHoldDone = false;
+            return true;
+        }
+        return false;
+    }
+
+    private boolean startRemoteMove() {
+        View f = getCurrentFocus();
+        for (int t = 0; t < tabViews.length; t++) {
+            if (tabViews[t] == f) {
+                dragTab = t;
+                remoteMove = 1;
+                tabViews[t].setText("◀  " + Tabs.ICONS[t] + "  " + Tabs.NAMES[t] + "  ▶");
+                toast("◀ ▶ para mover " + Tabs.NAMES[t] + " · OK para dejarla");
+                return true;
+            }
+        }
+        if (f == grid && guideTab == Tabs.FAVORITES) {
+            int p = grid.getSelectedItemPosition();
+            if (p != AdapterView.INVALID_POSITION && p < adapter.items.size()) {
+                dragFavKey = Sources.keyOf(adapter.items.get(p));
+                remoteMove = 2;
+                adapter.notifyDataSetChanged();
+                toast("◀ ▶ ▲ ▼ para mover " + adapter.items.get(p).name + " · OK para dejarlo");
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void remoteStep(int dx, int dy) {
+        if (remoteMove == 1) {
+            int from = -1;
+            for (int i = 0; i < tabOrder.length; i++) {
+                if (tabOrder[i] == dragTab) {
+                    from = i;
+                }
+            }
+            int to = from + dx;
+            if (dx != 0 && to >= 0 && to < tabOrder.length) {
+                placeTab(dragTab, to);
+                tabViews[dragTab].requestFocus();
+            }
+            return;
+        }
+        int from = -1;
+        for (int i = 0; i < adapter.items.size(); i++) {
+            if (Sources.keyOf(adapter.items.get(i)).equals(dragFavKey)) {
+                from = i;
+            }
+        }
+        int cols = Math.max(1, grid.getNumColumns());
+        int to = from + dx + dy * cols;
+        if (from < 0 || to < 0 || to >= adapter.items.size()) {
+            return;
+        }
+        moveFavoriteOnto(Sources.keyOf(adapter.items.get(to)));
+        grid.setSelection(to);
+    }
+
+    private void endRemoteMove() {
+        if (remoteMove == 1) {
+            int t = dragTab;
+            tabViews[t].setText(Tabs.ICONS[t] + "  " + Tabs.NAMES[t]);
+            dragTab = -1;
+            saveTabOrder();
+            tabViews[t].requestFocus();
+        } else if (remoteMove == 2) {
+            String k = dragFavKey;
+            finishFavDrag();
+            for (int i = 0; i < adapter.items.size(); i++) {
+                if (Sources.keyOf(adapter.items.get(i)).equals(k)) {
+                    grid.setSelection(i);
+                }
+            }
+        }
+        remoteMove = 0;
+        toast("Listo, quedó acomodado");
     }
 
     /** Muestra en la guía los canales de la pestaña [tab] (con la búsqueda y los filtros que haya). */
@@ -3374,7 +3798,8 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
             cell.now.setVisibility(nn[0] != null ? View.VISIBLE : View.GONE);
             cell.initials.setText(initials(c.name));
             logos.load(c.logo, cell.logo, cell.initials);
-            cell.root.setAlpha(dead ? 0.55f : 1f);
+            boolean moving = dragFavKey != null && dragFavKey.equals(Sources.keyOf(c));
+            cell.root.setAlpha(moving ? 0.3f : dead ? 0.55f : 1f);
             return cell.root;
         }
     }

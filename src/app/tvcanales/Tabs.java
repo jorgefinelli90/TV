@@ -31,6 +31,79 @@ public final class Tabs {
      */
     public static final int[] ORDER = {FAVORITES, ARGENTINA, FOOTBALL, NEWS, STREAMING, DOCS, MOVIES, RECENT, ALL, INTERIOR};
 
+    /**
+     * El orden de pestañas que eligió el usuario ("3,0,7,…"). Se ignora lo que no sirve (números raros o repetidos) y las
+     * pestañas que falten (por ejemplo, una nueva de una versión posterior) se agregan al final en su orden de siempre.
+     */
+    public static int[] parseOrder(String saved) {
+        boolean[] seen = new boolean[NAMES.length];
+        int[] out = new int[NAMES.length];
+        int n = 0;
+        if (saved != null) {
+            for (String part : saved.split(",")) {
+                try {
+                    int t = Integer.parseInt(part.trim());
+                    if (t >= 0 && t < NAMES.length && !seen[t]) {
+                        seen[t] = true;
+                        out[n++] = t;
+                    }
+                } catch (NumberFormatException ignored) {
+                    // se saltea
+                }
+            }
+        }
+        for (int i = 0; i < ORDER.length; i++) {
+            if (!seen[ORDER[i]]) {
+                seen[ORDER[i]] = true;
+                out[n++] = ORDER[i];
+            }
+        }
+        return out;
+    }
+
+    public static String orderToString(int[] order) {
+        StringBuilder b = new StringBuilder();
+        for (int i = 0; i < order.length; i++) {
+            if (i > 0) {
+                b.append(',');
+            }
+            b.append(order[i]);
+        }
+        return b.toString();
+    }
+
+    /** El orden con la pestaña del lugar [from] llevada al lugar [to] (las del medio se corren uno). */
+    public static int[] move(int[] order, int from, int to) {
+        int[] out = order.clone();
+        if (from < 0 || from >= out.length || to < 0 || to >= out.length || from == to) {
+            return out;
+        }
+        int t = out[from];
+        if (from < to) {
+            System.arraycopy(out, from + 1, out, from, to - from);
+        } else {
+            System.arraycopy(out, to, out, to + 1, from - to);
+        }
+        out[to] = t;
+        return out;
+    }
+
+    /**
+     * Favoritos: [moving] pasa a ocupar el lugar de [target] (queda después si venía de antes, y antes si venía de
+     * después: lo mismo que arrastrarlo encima). Devuelve una lista nueva; si falta alguno, la misma.
+     */
+    public static List<String> moveKey(List<String> keys, String moving, String target) {
+        int from = keys.indexOf(moving);
+        int to = keys.indexOf(target);
+        if (from < 0 || to < 0 || from == to) {
+            return keys;
+        }
+        List<String> out = new ArrayList<String>(keys);
+        out.remove(from);
+        out.add(to, moving);
+        return out;
+    }
+
     private static final String[] DOC_CATS = {"documentary", "science", "history", "nature", "travel", "animals"};
     private static final String[] DOC_WORDS = {"document", "docu", "histor", "natur", "discovery", "animal",
         "smithsonian", "ciencia", "science", "wild", "planet", "curios", "investiga", "geographic", "natgeo"};

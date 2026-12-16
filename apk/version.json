@@ -1,9 +1,9 @@
 {
-  "versionCode": 23,
-  "versionName": "3.2",
+  "versionCode": 24,
+  "versionName": "3.3",
   "novedades": [
-    "Streaming: nueva forma de abrir los vivos de YouTube",
-    "Si YouTube lo bloquea, un toque abre el vivo en la app de YouTube",
-    "Arreglado: tocar el aviso de un canal de streaming no hacía nada"
+    "Mantené 1 segundo una pestaña de la guía y arrastrala para cambiarla de lugar",
+    "En Favoritos, mantené 1 segundo un canal y arrastralo para ordenarlos (o a 🗑 para quitarlo)",
+    "Con el control: OK sostenido 1 segundo y las flechas"
   ]
 }

@@ -118,6 +118,9 @@ No pide cuenta, no tiene publicidad propia y no manda datos a ningún servidor p
 | 🔍 (arriba a la derecha) | Guía: pestañas, búsqueda y filtros |
 | ☰ (arriba a la izquierda) | Menú |
 | Teclas de volumen | Volumen (del celular o de la TV si estás transmitiendo) |
+| En la guía, mantener apretado un canal | Agregarlo o quitarlo de favoritos |
+| **Mantener 1 s una pestaña** y arrastrar | Cambiarla de lugar en la barra (queda guardado) |
+| En ⭐ Favoritos, **mantener 1 s un canal** y arrastrar | Cambiar el orden de los favoritos; soltarlo en 🗑 arriba lo quita |
 
 ### Con el control remoto
 
@@ -131,6 +134,7 @@ No pide cuenta, no tiene publicidad propia y no manda datos a ningún servidor p
 | INFO | Programación del canal |
 | GUIDE / SEARCH | Guía de canales |
 | LAST | Canal anterior |
+| En la guía, **OK sostenido 1 s** sobre una pestaña o un favorito | Moverlo con ◀ ▶ (y ▲ ▼ en favoritos); OK para dejarlo |
 
 ### El menú
 
@@ -331,6 +335,7 @@ Decisiones de diseño:
 
 | Versión | Cambios |
 |---|---|
+| **3.3** | Acomodar a gusto: manteniendo 1 s una pestaña de la guía se arrastra a otro lugar de la barra, y en Favoritos se arrastran los canales para cambiar el orden (o a 🗑 para quitarlos). Con el control: OK sostenido 1 s y las flechas. El orden queda guardado |
 | **3.2** | YouTube: primero la página móvil como iPhone, después las apps de YouTube con versiones de 2026 (TV, web móvil, web, Android) y la sesión de visitante de la página. Si YouTube igual lo bloquea, un toque abre el vivo en la app de YouTube. El aviso ya no queda tapado por el cartel del canal (antes el toque no hacía nada). Diagnóstico dice qué contestó cada paso |
 | **3.1** | Streaming: los canales no se ocultan nunca (marcan "🔴 en vivo" o "fuera del aire ahora"), y si elegís uno que no está transmitiendo te avisa en vez de saltar a otro. YouTube se lee como Safari y, si la página no trae el vivo, se le pide como sus apps (Android VR, iOS, TV); el motivo de cada falla queda en Diagnóstico |
 | **3.0** | La actualización ya no puede leer una copia vieja de GitHub: pide el último commit y baja aviso y APK de ese commit exacto. Las ventanas no se apilan ni se cortan abajo (los botones de "Hay una versión nueva" quedaban fuera de la pantalla). Interruptores de Ajustes con palanca visible |
