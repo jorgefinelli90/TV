@@ -1231,7 +1231,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
             b.append("Guía: ").append(progsOf(c) == null ? "no" : "sí").append('\n');
         }
         b.append("Precarga: ").append(pre != null && preFor != null ? (preReady ? "lista: " : "preparando: ") + preFor.name
-                : metered() ? "apagada (datos móviles)" : "ninguna").append('\n');
+                : Preload.idleLabel(preloadOn(), metered())).append('\n');
         if (sleepAt > 0) {
             b.append("Temporizador: se apaga en ").append(Math.max(1, (sleepAt - System.currentTimeMillis()) / 60000)).append(" min\n");
         }
@@ -2121,6 +2121,10 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
         }
     }
 
+    private boolean preloadOn() {
+        return prefs.getBoolean(Preload.PREF, Preload.DEFAULT_ON);
+    }
+
     private void schedulePreload() {
         handler.removeCallbacks(preloadTask);
         preTries = 0;
@@ -2129,11 +2133,10 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
 
     /** Prepara (sin mostrar) el canal al que probablemente se pase después, en la dirección en que se viene cambiando. */
     private void startPreload() {
-        if (casting || inPip || !resumed || !rendered || channels.size() < 2 || metered()) {
-            return; // con datos móviles no se gasta de más
+        if (!Preload.allowed(preloadOn(), metered(), casting, inPip, resumed, rendered, channels.size())) {
+            return; // apagada en Ajustes, o con datos móviles no se gasta de más
         }
-        int n = channels.size();
-        M3u.Channel target = channels.get((((current + direction) % n) + n) % n);
+        M3u.Channel target = channels.get(Preload.target(current, direction, channels.size()));
         if (pre != null && preFor == target) {
             return;
         }
@@ -3415,6 +3418,23 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
                     @Override
                     public void run() {
                         prefs.edit().putBoolean("resumeLast", resume.isChecked()).apply();
+                    }
+                }));
+        sectionLabel(box, "Reproducción");
+        final android.widget.Switch preSw = new android.widget.Switch(this);
+        preSw.setChecked(preloadOn());
+        addRow(box, row("⏭️", "Precargar el canal siguiente", "Cambio al instante. Usa más Wi-Fi; con datos móviles nunca precarga",
+                preSw, new Runnable() {
+                    @Override
+                    public void run() {
+                        prefs.edit().putBoolean(Preload.PREF, preSw.isChecked()).apply();
+                        log("Precarga " + (preSw.isChecked() ? "prendida" : "apagada") + " en Ajustes");
+                        if (preSw.isChecked()) {
+                            schedulePreload();
+                        } else {
+                            handler.removeCallbacks(preloadTask);
+                            releasePre();
+                        }
                     }
                 }));
         if (pipSupported()) {
