@@ -1015,6 +1015,9 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
 
     /** Sin señal: todas sus direcciones fallaron acá, o nunca se probaron acá y el chequeo de IPTV4FREE dice que fallan. */
     private boolean isDead(M3u.Channel c) {
+        if (Streaming.isStreaming(c)) {
+            return false; // los de streaming no se ocultan nunca: que no estén en vivo ahora no quiere decir que no anden
+        }
         java.util.Set<String> remote = remoteDead;
         for (M3u.Channel v : variants(c)) {
             int st = probe.state(v.url);
@@ -1527,7 +1530,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
         c.setConnectTimeout(10000);
         c.setReadTimeout(20000);
         c.setUseCaches(false);
-        c.setRequestProperty("User-Agent", "TVCanales/3.0");
+        c.setRequestProperty("User-Agent", "TVCanales/3.1");
         if (accept != null) {
             c.setRequestProperty("Accept", accept);
         }
@@ -2097,7 +2100,11 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
             final M3u.Channel v = vs.get(i);
             int st = probe.state(v.url);
             if (st == StreamProbe.DEAD) {
-                continue;
+                if (!Streaming.isLivePage(v.url)) {
+                    continue;
+                }
+                probe.forget(v.url); // streaming: pudo haber arrancado hace un minuto, se vuelve a mirar
+                st = StreamProbe.UNKNOWN;
             }
             playing = v;
             playingFor = c;
@@ -2123,6 +2130,12 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
                             if (r.alive) {
                                 startPlayer(my, r.playUrl != null ? r.playUrl : v.url);
                             } else {
+                                if (Streaming.isStreaming(c)) {
+                                    log("Streaming " + c.name + " (" + v.url + "): " + r.reason);
+                                    if (!StreamProbe.NOT_LIVE.equals(r.reason)) {
+                                        streamFailReason = r.reason;
+                                    }
+                                }
                                 tryVariant(my, c, idx + 1);
                             }
                         }
@@ -2131,10 +2144,40 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
             });
             return;
         }
-        skipNext(my);
+        noMoreSignals(my, c);
     }
 
-    // ------------------------------------------------------------------ actualización desde GitHub
+    /** Por qué falló el último canal de streaming (null: simplemente no estaba en vivo). */
+    private String streamFailReason;
+
+    /**
+     * Se probaron todas las señales del canal. Uno de streaming que no está en vivo se queda en pantalla con un aviso (no
+     * se salta a otro canal: se eligió ese a propósito); cualquier otro pasa al siguiente, como siempre.
+     */
+    private void noMoreSignals(int my, M3u.Channel c) {
+        if (my != token) {
+            return;
+        }
+        if (!Streaming.isStreaming(c)) {
+            skipNext(my);
+            return;
+        }
+        String why = streamFailReason;
+        streamFailReason = null;
+        stopPlayback();
+        setLoading(false);
+        showOsd(null, false);
+        statusRetry = true;
+        if (why == null) {
+            showStatus("📴  " + c.name + " no está en vivo ahora.\n"
+                    + "Los canales de streaming transmiten en horarios fijos.\n" + tapOrOk() + " para volver a mirar.");
+        } else {
+            showStatus("No pude abrir el vivo de " + c.name + ".\n(" + why + ")\n" + tapOrOk() + " para reintentar.");
+        }
+        if (searchOpen) {
+            adapter.notifyDataSetChanged();
+        }
+    }
 
     private final Runnable updateTask = new Runnable() {
         @Override
@@ -2784,7 +2827,10 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
             reconnects = 0;
             tryVariant(my, ch, from); // otra señal del mismo canal antes de pasar al siguiente
         } else {
-            skipNext(my);
+            if (Streaming.isStreaming(ch)) {
+                streamFailReason = "el reproductor no pudo abrir la transmisión";
+            }
+            noMoreSignals(my, ch);
         }
     }
 
@@ -3259,6 +3305,16 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
                     break;
                 }
             }
+            boolean stream = Streaming.isStreaming(c);
+            boolean onAir = false;
+            if (stream) {
+                for (M3u.Channel v : variants(c)) {
+                    if (probe.state(v.url) == StreamProbe.ALIVE) {
+                        onAir = true;
+                        break;
+                    }
+                }
+            }
             boolean now = !channels.isEmpty() && channels.get(current) == c;
             cell.name.setText((isFavorite(c) ? "★ " : "") + c.name);
             cell.name.setTextColor(now ? ACCENT : dead ? Color.argb(110, 255, 255, 255) : Color.WHITE);
@@ -3266,8 +3322,10 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
             if (c.country.length() > 0) {
                 sub.append(c.country.toUpperCase());
             }
-            if (dead) {
-                sub.append(sub.length() > 0 ? " · " : "").append("sin señal");
+            if (stream && onAir && !now) {
+                sub.append(sub.length() > 0 ? " · " : "").append("🔴 en vivo");
+            } else if (dead) {
+                sub.append(sub.length() > 0 ? " · " : "").append(stream ? "fuera del aire ahora" : "sin señal");
             } else if (now) {
                 sub.append(sub.length() > 0 ? " · " : "").append("viendo");
             }

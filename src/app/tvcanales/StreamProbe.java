@@ -263,7 +263,8 @@ public final class StreamProbe {
 
     /** Verificación bloqueante (también guarda el resultado en la memoria). */
     public Result probeNow(String url, Map<String, String> headers) {
-        long deadline = System.currentTimeMillis() + budgetMs;
+        // un canal de streaming puede necesitar la página y después un pedido de respaldo: le toca el doble de tiempo
+        long deadline = System.currentTimeMillis() + (Streaming.isLivePage(url) ? 2L * budgetMs : budgetMs);
         Ctx ctx = new Ctx();
         Result r;
         try {
@@ -304,15 +305,94 @@ public final class StreamProbe {
     // ------------------------------------------------------------------ lógica del chequeo
 
     private Result doProbe(String url, Map<String, String> headers, long deadline, Ctx ctx) throws IOException {
+        if (Streaming.kindOf(url) == Streaming.YOUTUBE) {
+            return probeYoutube(url, deadline, ctx);
+        }
         if (Streaming.isLivePage(url)) {
-            // Página "en vivo" de un canal de streaming: primero se averigua la lista HLS de la transmisión de hoy
+            // Página "en vivo" de Twitch: primero se averigua la lista HLS de la transmisión de hoy
             String hls = resolveLive(url, deadline, ctx);
             if (hls == null) {
-                return dead("no está en vivo");
+                return dead(NOT_LIVE);
             }
-            url = hls;
-            headers = new HashMap<String, String>();
+            return checkStream(hls, new HashMap<String, String>(), deadline, ctx);
         }
+        return checkStream(url, headers, deadline, ctx);
+    }
+
+    /** Motivo cuando el canal de streaming no está transmitiendo ahora (la app lo muestra distinto que una falla). */
+    public static final String NOT_LIVE = "no está en vivo";
+
+    /**
+     * YouTube: 1) la página /live como Safari (trae la lista HLS del vivo); 2) si no la trae pero hay un video en vivo,
+     * se le piden los datos del video como lo hacen las apps de YouTube, una por una. Cada lista que aparece se verifica
+     * de verdad (lista + segmento) antes de darla por buena.
+     */
+    private Result probeYoutube(String url, long deadline, Ctx ctx) throws IOException {
+        Map<String, String> h = new HashMap<String, String>();
+        Streaming.youtubeHeaders(h);
+        PageScan page = youtubePage(url, h, deadline, ctx);
+        if (page.httpCode == 404) {
+            return dead("YouTube: el canal no existe (404)");
+        }
+        if (page.offline || page.videoId == null && page.hls == null) {
+            return dead(NOT_LIVE);
+        }
+        Result last = null;
+        if (page.hls != null) {
+            last = checkStreamSafe(page.hls, deadline, ctx);
+            if (last.alive) {
+                return last;
+            }
+        }
+        if (page.videoId != null) {
+            for (int i = 0; i < Streaming.YT_CLIENTS.length; i++) {
+                if (deadline - System.currentTimeMillis() < 1500) {
+                    break;
+                }
+                String hls;
+                try {
+                    hls = youtubeApiHls(i, page.videoId, deadline, ctx);
+                } catch (IOException e) {
+                    continue;
+                }
+                if (hls == null) {
+                    continue;
+                }
+                Result r = checkStreamSafe(hls, deadline, ctx);
+                if (r.alive) {
+                    return r;
+                }
+                last = r;
+            }
+        }
+        if (last != null) {
+            return dead("YouTube: la lista del vivo no anduvo (" + last.reason + ")");
+        }
+        return dead("YouTube: en vivo, pero no dio la lista HLS");
+    }
+
+    private Result checkStreamSafe(String hls, long deadline, Ctx ctx) {
+        try {
+            return checkStream(hls, new HashMap<String, String>(), deadline, ctx);
+        } catch (IOException e) {
+            return dead("red: " + e.getClass().getSimpleName());
+        }
+    }
+
+    /** Lista HLS del vivo según la app [client] de YouTube; null si no la dio. */
+    private String youtubeApiHls(int client, String videoId, long deadline, Ctx ctx) throws IOException {
+        Map<String, String> h = new HashMap<String, String>();
+        Streaming.youtubeClientHeaders(client, h);
+        Fetched f = post(Streaming.youtubeApi, h, Streaming.youtubePlayerRequest(client, videoId), deadline, ctx,
+                1024 * 1024);
+        if (f.code != 200) {
+            return null;
+        }
+        return Streaming.youtubeHls(f.text());
+    }
+
+    /** Verifica un stream común (HLS o directo). */
+    private Result checkStream(String url, Map<String, String> headers, long deadline, Ctx ctx) throws IOException {
         Fetched f = fetch(url, headers, false, deadline, ctx);
         if (f.code != 200) {
             return dead("HTTP " + f.code);
@@ -526,16 +606,22 @@ public final class StreamProbe {
             String[] tok = Streaming.twitchToken(f.text());
             return tok == null ? null : Streaming.twitchHls(login, tok[0], tok[1]);
         }
-        Map<String, String> h = new HashMap<String, String>();
-        Streaming.youtubeHeaders(h);
-        return youtubePage(url, h, deadline, ctx);
+        return null;
+    }
+
+    /** Lo que se sacó de la página /live de YouTube. */
+    static final class PageScan {
+        int httpCode;
+        String hls;
+        String videoId;
+        boolean offline;
     }
 
     /**
      * Lee la página de YouTube de a poco y corta apenas aparece la lista HLS (o apenas se ve que no hay vivo), para no
      * bajar el megabyte entero.
      */
-    private String youtubePage(String url, Map<String, String> headers, long deadline, Ctx ctx) throws IOException {
+    private PageScan youtubePage(String url, Map<String, String> headers, long deadline, Ctx ctx) throws IOException {
         String current = url;
         for (int hop = 0; hop <= MAX_REDIRECTS; hop++) {
             long remaining = deadline - System.currentTimeMillis();
@@ -556,15 +642,21 @@ public final class StreamProbe {
                 if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
                     String loc = c.getHeaderField("Location");
                     if (loc == null || loc.length() == 0) {
-                        return null;
+                        PageScan none = new PageScan();
+                        none.httpCode = code;
+                        return none;
                     }
                     current = resolve(current, loc);
                     continue;
                 }
                 if (code != 200) {
-                    return null;
+                    PageScan none = new PageScan();
+                    none.httpCode = code;
+                    return none;
                 }
-                return scanPage(new InputStreamReader(c.getInputStream(), "UTF-8"), deadline);
+                PageScan ps = scanPage(new InputStreamReader(c.getInputStream(), "UTF-8"), deadline);
+                ps.httpCode = code;
+                return ps;
             } finally {
                 c.disconnect();
             }
@@ -572,8 +664,12 @@ public final class StreamProbe {
         throw new IOException("demasiadas redirecciones");
     }
 
-    /** Busca la lista HLS en el texto que va llegando; null si la página terminó (o se pasó del tope) sin ella. */
-    static String scanPage(java.io.Reader in, long deadline) throws IOException {
+    /**
+     * Busca en el texto que va llegando la lista HLS y el video en vivo; corta apenas aparece la lista o apenas se ve que
+     * no hay vivo.
+     */
+    static PageScan scanPage(java.io.Reader in, long deadline) throws IOException {
+        PageScan ps = new PageScan();
         StringBuilder page = new StringBuilder(64 * 1024);
         char[] buf = new char[8192];
         int from = 0;
@@ -588,19 +684,29 @@ public final class StreamProbe {
             page.append(buf, 0, n);
             // solo se revisa lo nuevo (con un margen por si la clave quedó cortada entre dos pedazos)
             CharSequence tail = page.subSequence(Math.max(0, from - 8192), page.length());
+            if (ps.videoId == null) {
+                ps.videoId = Streaming.youtubeVideoId(tail);
+            }
             String hls = Streaming.youtubeHls(tail);
             if (hls != null) {
-                return hls;
+                ps.hls = hls;
+                return ps;
             }
             if (Streaming.youtubeOffline(tail)) {
-                return null;
+                ps.offline = true;
+                return ps;
             }
             from = page.length();
         }
-        return null;
+        return ps;
     }
 
     private Fetched post(String url, Map<String, String> headers, String body, long deadline, Ctx ctx)
+            throws IOException {
+        return post(url, headers, body, deadline, ctx, 64 * 1024);
+    }
+
+    private Fetched post(String url, Map<String, String> headers, String body, long deadline, Ctx ctx, int maxBytes)
             throws IOException {
         long remaining = deadline - System.currentTimeMillis();
         if (remaining <= 250) {
@@ -633,7 +739,7 @@ public final class StreamProbe {
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             byte[] buf = new byte[4096];
             int n;
-            while ((n = in.read(buf)) >= 0 && out.size() < 64 * 1024) {
+            while ((n = in.read(buf)) >= 0 && out.size() < maxBytes) {
                 out.write(buf, 0, n);
             }
             return new Fetched(code, url, out.toByteArray());

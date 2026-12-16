@@ -331,6 +331,7 @@ Decisiones de diseño:
 
 | Versión | Cambios |
 |---|---|
+| **3.1** | Streaming: los canales no se ocultan nunca (marcan "🔴 en vivo" o "fuera del aire ahora"), y si elegís uno que no está transmitiendo te avisa en vez de saltar a otro. YouTube se lee como Safari y, si la página no trae el vivo, se le pide como sus apps (Android VR, iOS, TV); el motivo de cada falla queda en Diagnóstico |
 | **3.0** | La actualización ya no puede leer una copia vieja de GitHub: pide el último commit y baja aviso y APK de ese commit exacto. Las ventanas no se apilan ni se cortan abajo (los botones de "Hay una versión nueva" quedaban fuera de la pantalla). Interruptores de Ajustes con palanca visible |
 | **2.9** | Pestaña nueva **🎙️ Streaming** con los canales de streaming argentinos en vivo (Luzu TV, Bondi Live, Olga, La Casa, AZZ, Urbana Play, Vorterix, Gelatina, Blender y Neura), los más vistos primero. Se reproducen desde el vivo de YouTube, con Twitch de respaldo para Olga y Vorterix |
 | **2.8** | **Pestaña Argentina ordenada como una grilla de cable**: por categoría y con los de más rating primero (SMAD para aire, Kantar IBOPE para cable). El interior, radios y religiosos pasan a la pestaña nueva **🧭 Interior y más**. Fútbol y Noticias ponen primero a los argentinos con más rating. **⭐ Favoritos** pasa a ser la primera pestaña |

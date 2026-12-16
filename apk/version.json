@@ -1,9 +1,9 @@
 {
-  "versionCode": 21,
-  "versionName": "3.0",
+  "versionCode": 22,
+  "versionName": "3.1",
   "novedades": [
-    "La actualización aparece apenas se publica (antes podía tardar unos minutos)",
-    "Las ventanas ya no se apilan ni quedan cortadas: el botón Actualizar se ve siempre",
-    "Interruptores de Ajustes más claros"
+    "Streaming: los canales ya no se ocultan; marcan 🔴 en vivo o fuera del aire",
+    "Si elegís uno que no está transmitiendo, te avisa en vez de saltar a otro canal",
+    "YouTube: nueva forma de encontrar el vivo, con respaldos"
   ]
 }
