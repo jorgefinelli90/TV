@@ -26,7 +26,8 @@ if [ "${1:-}" = "test" ]; then
   java -Dtest.keystore=$OUT/test/fake.jks -cp $OUT/test CastTest
   java -cp $OUT/test DlnaTest
   java -Dreal.catalog="${REAL_CATALOG:-}" -Dreal.freetv="${REAL_FREETV:-}" -Dreal.pluto="${REAL_PLUTO:-}" -Dreal.health="${REAL_HEALTH:-}" -cp $OUT/test SourcesTest
-  java -Dreal.pluto="${REAL_PLUTO:-}" -Dreal.plutoepg="${REAL_PLUTOEPG:-}" -cp $OUT/test EpgTest
+  java -Dreal.pluto="${REAL_PLUTO:-}" -Dreal.plutoepg="${REAL_PLUTOEPG:-}" \
+    -Dreal.ar="${REAL_AR:-}" -Dreal.arepg="${REAL_AREPG:-}" -cp $OUT/test EpgTest
   exit 0
 fi
 
