@@ -4432,10 +4432,212 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
                 }
             }));
         }
-        sheet(box, false);
+        sectionLabel(box, "Pasar a otro equipo");
+        final android.app.Dialog[] d = new android.app.Dialog[1];
+        addRow(box, row("📤", "Exportar favoritos y ajustes", "Un código para mandarte por WhatsApp, mail o notas", null,
+                new Runnable() {
+                    @Override
+                    public void run() {
+                        d[0].dismiss();
+                        exportSettings();
+                    }
+                }));
+        addRow(box, row("📲", "Recibir desde el celular", "Se pega el código en el navegador del celular, con el mismo Wi-Fi",
+                null, new Runnable() {
+                    @Override
+                    public void run() {
+                        d[0].dismiss();
+                        receiveFromPhone();
+                    }
+                }));
+        addRow(box, row("📥", "Importar el código copiado", "Si copiaste el código en este equipo", null, new Runnable() {
+            @Override
+            public void run() {
+                d[0].dismiss();
+                importFromClipboard();
+            }
+        }));
+        d[0] = sheet(box, false);
         if (isTv) {
             first.requestFocus();
         }
+    }
+
+    // ------------------------------------------------------------------ exportar e importar favoritos y ajustes
+
+    private void exportSettings() {
+        Backup.Data data = Backup.fromPrefs(prefs.getAll());
+        if (data.isEmpty()) {
+            toast("Todavía no hay favoritos ni ajustes para exportar");
+            return;
+        }
+        final String text = "Mis favoritos y ajustes de TV Canales (" + Backup.summary(data) + "). Para pasarlos, en el"
+                + " otro equipo: Ajustes → Recibir desde el celular, o copiá este mensaje y Ajustes → Importar el código"
+                + " copiado.\n\n" + Backup.encode(data);
+        final android.app.Dialog[] d = new android.app.Dialog[1];
+        LinearLayout box = sheetBox();
+        sheetTitle(box, "📤  Exportar " + Backup.summary(data),
+                "Para la TV: copialo, y en la TV andá a Ajustes → Recibir desde el celular");
+        List<View> tiles = new ArrayList<View>();
+        tiles.add(tile("📋", "Copiar", true, new Runnable() {
+            @Override
+            public void run() {
+                d[0].dismiss();
+                copyCode(text);
+            }
+        }));
+        tiles.add(tile("📤", "Compartir", true, new Runnable() {
+            @Override
+            public void run() {
+                d[0].dismiss();
+                Intent i = new Intent(Intent.ACTION_SEND);
+                i.setType("text/plain");
+                i.putExtra(Intent.EXTRA_SUBJECT, "TV Canales: favoritos y ajustes");
+                i.putExtra(Intent.EXTRA_TEXT, text);
+                try {
+                    startActivity(Intent.createChooser(i, "Mandar favoritos y ajustes"));
+                } catch (Exception e) {
+                    copyCode(text);
+                }
+            }
+        }));
+        tiles.add(tile("✖️", "Cerrar", true, new Runnable() {
+            @Override
+            public void run() {
+                d[0].dismiss();
+            }
+        }));
+        tileGrid(box, tiles);
+        d[0] = sheet(box, false);
+        if (isTv) {
+            tiles.get(0).requestFocus();
+        }
+    }
+
+    private void copyCode(String text) {
+        try {
+            android.content.ClipboardManager cb = (android.content.ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            cb.setPrimaryClip(android.content.ClipData.newPlainText("TV Canales", text));
+            toast("Código copiado: pegalo en un mensaje");
+        } catch (Exception e) {
+            toast("No se pudo copiar");
+        }
+    }
+
+    private void importFromClipboard() {
+        String text = null;
+        try {
+            android.content.ClipboardManager cb = (android.content.ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            android.content.ClipData clip = cb.getPrimaryClip();
+            if (clip != null && clip.getItemCount() > 0 && clip.getItemAt(0).getText() != null) {
+                text = clip.getItemAt(0).getText().toString();
+            }
+        } catch (Exception e) {
+            text = null;
+        }
+        Backup.Data data = Backup.decode(text);
+        if (data == null) {
+            toast("No hay un código de TV Canales copiado. Copiá todo el mensaje que exportaste");
+            return;
+        }
+        confirmImport(data);
+    }
+
+    /** La TV atiende una página en la red de la casa mientras esta hoja está abierta. */
+    private void receiveFromPhone() {
+        final String ip = ImportServer.localIp();
+        if (ip == null) {
+            toast("Conectá este equipo al Wi-Fi (o al cable) de tu casa");
+            return;
+        }
+        final android.app.Dialog[] d = new android.app.Dialog[1];
+        final ImportServer srv = new ImportServer(new ImportServer.Listener() {
+            @Override
+            public boolean onCode(String text) {
+                final Backup.Data data = Backup.decode(text);
+                if (data == null) {
+                    return false;
+                }
+                handler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (d[0] != null) {
+                            d[0].dismiss();
+                        }
+                        confirmImport(data);
+                    }
+                });
+                return true;
+            }
+        });
+        int port = srv.start();
+        if (port < 0) {
+            toast("No se pudo abrir la recepción. Probá de nuevo");
+            return;
+        }
+        LinearLayout box = sheetBox();
+        sheetTitle(box, "📲  Recibir desde el celular", "El celular tiene que estar en el mismo Wi-Fi que este equipo");
+        TextView steps = new TextView(this);
+        steps.setText("1. En el celular, en TV Canales: Ajustes → Exportar favoritos y ajustes → Copiar.\n"
+                + "2. Abrí el navegador del celular y entrá a:\n\n      http://" + ip + ":" + port + "\n\n"
+                + "3. Pegá el código, tocá Mandar a la TV y confirmá acá.");
+        steps.setTextColor(Color.WHITE);
+        steps.setTextSize(isTv ? 19 : 15);
+        steps.setPadding(dp(4), dp(16), dp(4), dp(8));
+        steps.setFocusable(isTv);
+        box.addView(steps);
+        d[0] = sheet(box, false, new Runnable() {
+            @Override
+            public void run() {
+                srv.stop();
+            }
+        });
+        log("Recibiendo favoritos en http://" + ip + ":" + port);
+    }
+
+    private void confirmImport(final Backup.Data data) {
+        final android.app.Dialog[] d = new android.app.Dialog[1];
+        LinearLayout box = sheetBox();
+        sheetTitle(box, "📥  Importar " + Backup.summary(data),
+                "Los favoritos y recientes se suman a los que ya hay. Los ajustes y el orden de las pestañas se reemplazan");
+        View ok = row("✅", "Importar", null, null, new Runnable() {
+            @Override
+            public void run() {
+                d[0].dismiss();
+                applyImport(data);
+            }
+        });
+        addRow(box, ok);
+        addRow(box, row("✖️", "Cancelar", null, null, new Runnable() {
+            @Override
+            public void run() {
+                d[0].dismiss();
+            }
+        }));
+        d[0] = sheet(box, false);
+        if (isTv) {
+            ok.requestFocus();
+        }
+    }
+
+    private void applyImport(Backup.Data in) {
+        Backup.Data m = Backup.merge(in, Backup.fromPrefs(prefs.getAll()));
+        SharedPreferences.Editor e = prefs.edit();
+        e.putString("favs", Backup.joinKeys(m.favs));
+        e.putString("recent", Backup.joinKeys(m.recent));
+        if (m.tabOrder != null) {
+            e.putString("tabOrder", m.tabOrder);
+        }
+        if (m.tab >= 0) {
+            e.putInt("tab", m.tab);
+        }
+        for (Map.Entry<String, Boolean> f : m.flags.entrySet()) {
+            e.putBoolean(f.getKey(), f.getValue());
+        }
+        e.commit();
+        log("Importado: " + Backup.summary(in));
+        toast("Listo: se importaron " + Backup.summary(in));
+        recreate(); // se vuelve a armar todo con lo importado (fuentes, pestañas, favoritos)
     }
 
     private void onMenuChoice(int id) {
