@@ -305,6 +305,7 @@ src/app/tvcanales/
   Update.java            actualización desde GitHub: lee apk/version.json y decide cuándo avisar
   ApkProvider.java       le pasa al instalador de Android el APK bajado (solo ese archivo, solo lectura)
 test/                    pruebas en la JVM
+docs/                    propuestas (cómo dividir MainActivity)
 ```
 
 Decisiones de diseño:
