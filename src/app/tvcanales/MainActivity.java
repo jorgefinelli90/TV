@@ -2821,6 +2821,8 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
         searchBox.setHintTextColor(Color.argb(140, 255, 255, 255));
         searchBox.setTextColor(Color.WHITE);
         searchBox.setTextSize(18);
+        searchBox.setBackground(round(TILE, 22)); // oscuro y redondeado, como el resto (antes quedaba blanco)
+        searchBox.setPadding(dp(18), dp(10), dp(18), dp(10));
         searchBox.setSingleLine(true);
         searchBox.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         searchBox.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
@@ -3240,7 +3242,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
             cell.now.setText(nn[0] != null ? "▶ " + nn[0].title : "");
             cell.now.setVisibility(nn[0] != null ? View.VISIBLE : View.GONE);
             cell.initials.setText(initials(c.name));
-            logos.load(c.logo, cell.logo);
+            logos.load(c.logo, cell.logo, cell.initials);
             cell.root.setAlpha(dead ? 0.55f : 1f);
             return cell.root;
         }

@@ -59,6 +59,17 @@ public final class LogoLoader {
 
     /** Pone el logo [url] en [view] (o lo deja vacío). Seguro para vistas recicladas de una lista. */
     public void load(final String url, final ImageView view) {
+        load(url, view, null);
+    }
+
+    /**
+     * Igual, pero [fallback] (por ejemplo, las iniciales del canal) se ve solo mientras no hay logo:
+     * cuando el logo aparece, se oculta, para que no quede un texto asomando detrás de la imagen.
+     */
+    public void load(final String url, final ImageView view, final android.view.View fallback) {
+        if (fallback != null) {
+            fallback.setVisibility(android.view.View.VISIBLE);
+        }
         view.setTag(url);
         if (url == null || url.length() == 0 || !(url.startsWith("http://") || url.startsWith("https://"))
                 || url.toLowerCase().contains(".svg")) {
@@ -68,6 +79,9 @@ public final class LogoLoader {
         Bitmap b = memory.get(url);
         if (b != null) {
             view.setImageBitmap(b);
+            if (fallback != null) {
+                fallback.setVisibility(android.view.View.INVISIBLE);
+            }
             return;
         }
         view.setImageDrawable(null);
@@ -93,6 +107,9 @@ public final class LogoLoader {
                         public void run() {
                             if (url.equals(view.getTag())) {
                                 view.setImageBitmap(got);
+                                if (fallback != null) {
+                                    fallback.setVisibility(android.view.View.INVISIBLE);
+                                }
                             }
                         }
                     });

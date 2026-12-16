@@ -1,7 +1,11 @@
 {
-  "versionCode": 13,
-  "versionName": "2.2",
+  "versionCode": 18,
+  "versionName": "2.7",
   "novedades": [
-    "Botón Chromecast / TV en la primera fila del menú"
+    "Guía de programación argentina nueva (más canales con \"Ahora / Después\")",
+    "Todas las ventanas con el mismo estilo que el menú",
+    "Ajustes: interruptor para precargar el canal siguiente",
+    "Se actualiza sola desde GitHub",
+    "Grilla: los logos ya no muestran letras por detrás; buscador oscuro"
   ]
 }

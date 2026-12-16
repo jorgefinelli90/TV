@@ -4,7 +4,7 @@ App de Android, liviana (≈130 KB), para **mirar canales de TV en vivo gratuito
 
 Abrís la app y empieza a reproducir. Deslizás (o usás ▲ ▼ del control) para cambiar de canal. Nada más… y si querés más, tiene guía, favoritos, guía de programación, Chromecast y ventana flotante.
 
-> **📥 Descargar:** [tvcanales.apk (versión 2.2)](https://github.com/jorgefinelli90/TV/raw/main/apk/tvcanales.apk) · también está en la carpeta [`apk/`](apk/)
+> **📥 Descargar:** [tvcanales.apk (versión 2.7)](https://github.com/jorgefinelli90/TV/raw/main/apk/tvcanales.apk) · también está en la carpeta [`apk/`](apk/)
 
 ---
 
@@ -319,6 +319,7 @@ Decisiones de diseño:
 
 | Versión | Cambios |
 |---|---|
+| **2.7** | Grilla: las iniciales de respaldo ya no se ven detrás de los logos; buscador oscuro y redondeado |
 | **2.6** | **Se actualiza desde GitHub**: avisa una vez por versión cuando hay una nueva en `apk/version.json`, la baja (con datos móviles pregunta antes) y abre el instalador de Android. *Ajustes → Buscar actualización* para buscar a mano |
 | **2.5** | Interruptor **Precargar el canal siguiente** en Ajustes (prendido de fábrica). Apagado, la app no prepara el canal de al lado y el diagnóstico lo muestra |
 | **2.4** | **Mismo estilo en todas las ventanas**: elegir Chromecast/TV, escribir la IP, la programación del canal, el diagnóstico y los filtros de país y categoría ahora se abren como hoja (abajo en el celular, al centro en la TV), con el filtro elegido marcado y el programa en el aire destacado |
