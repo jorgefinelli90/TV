@@ -1,7 +1,6 @@
 package app.tvcanales;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.Context;
@@ -43,7 +42,6 @@ import android.widget.AdapterView;
 import android.widget.GridView;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
-import android.widget.ArrayAdapter;
 import android.widget.BaseAdapter;
 import android.widget.EditText;
 import android.widget.FrameLayout;
@@ -64,8 +62,6 @@ import java.lang.reflect.Method;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.ArrayList;
-import java.util.Collections;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -218,7 +214,8 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
     private String castLoadedUrl;
     private int castFailStreak;
     private CastDiscovery discovery;
-    private AlertDialog castDialog;
+    private android.app.Dialog castDialog;
+    private TextView castSearchSub; // el texto bajo el título de la hoja de Chromecast, cambia mientras busca
 
     private MediaPlayer mp;
     private String curPlayUrl;
@@ -1252,47 +1249,59 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
 
     private void showDiag() {
         final String text = diagText();
+        final android.app.Dialog[] d = new android.app.Dialog[1];
+        LinearLayout box = sheetBox();
+        sheetTitle(box, "📊  Estado y diagnóstico", "Qué anda y qué no. Podés mandárselo a quien te ayude");
+        List<View> tiles = new ArrayList<View>();
+        tiles.add(tile("📤", "Compartir", true, new Runnable() {
+            @Override
+            public void run() {
+                d[0].dismiss();
+                Intent i = new Intent(Intent.ACTION_SEND);
+                i.setType("text/plain");
+                i.putExtra(Intent.EXTRA_SUBJECT, "TV Canales: diagnóstico");
+                i.putExtra(Intent.EXTRA_TEXT, text);
+                try {
+                    startActivity(Intent.createChooser(i, "Compartir diagnóstico"));
+                } catch (Exception e) {
+                    copyText(text);
+                }
+            }
+        }));
+        tiles.add(tile("📋", "Copiar", true, new Runnable() {
+            @Override
+            public void run() {
+                d[0].dismiss();
+                copyText(text);
+            }
+        }));
+        tiles.add(tile("✖️", "Cerrar", true, new Runnable() {
+            @Override
+            public void run() {
+                d[0].dismiss();
+            }
+        }));
+        sectionLabel(box, "Acciones");
+        tileGrid(box, tiles);
+        sectionLabel(box, "Detalle");
         TextView tv = new TextView(this);
         tv.setText(text);
-        tv.setTextColor(Color.WHITE);
+        tv.setTextColor(Color.argb(225, 255, 255, 255));
         tv.setTextSize(isTv ? 15 : 12);
         tv.setTypeface(Typeface.MONOSPACE);
-        tv.setPadding(dp(18), dp(10), dp(18), dp(10));
+        tv.setPadding(dp(14), dp(12), dp(14), dp(12));
         tv.setTextIsSelectable(!isTv);
-        android.widget.ScrollView sv = new android.widget.ScrollView(this);
-        sv.addView(tv);
-        AlertDialog d = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
-                .setTitle("Estado y diagnóstico")
-                .setView(sv)
-                .setPositiveButton("Compartir", new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface dialog, int which) {
-                        Intent i = new Intent(Intent.ACTION_SEND);
-                        i.setType("text/plain");
-                        i.putExtra(Intent.EXTRA_SUBJECT, "TV Canales: diagnóstico");
-                        i.putExtra(Intent.EXTRA_TEXT, text);
-                        try {
-                            startActivity(Intent.createChooser(i, "Compartir diagnóstico"));
-                        } catch (Exception e) {
-                            copyText(text);
-                        }
-                    }
-                })
-                .setNeutralButton("Copiar", new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface dialog, int which) {
-                        copyText(text);
-                    }
-                })
-                .setNegativeButton("Cerrar", null)
-                .create();
-        d.setOnDismissListener(new DialogInterface.OnDismissListener() {
-            @Override
-            public void onDismiss(DialogInterface dialog) {
-                applyImmersive();
-            }
-        });
-        d.show();
+        if (isTv) { // con el control remoto, el texto toma el foco y la hoja baja de a poco
+            tv.setFocusable(true);
+            tv.setBackground(pressable(TILE, 14));
+        } else {
+            tv.setBackground(round(TILE, 14));
+        }
+        box.addView(tv);
+        d[0] = sheet(box, false);
+        if (isTv) {
+            tiles.get(0).requestFocus();
+        }
     }
 
     private void copyText(String text) {
@@ -1718,44 +1727,70 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
             return;
         }
         M3u.Channel c = channels.get(current);
-        List<Epg.Prog> l = progsOf(c);
         long now = System.currentTimeMillis();
-        StringBuilder b = new StringBuilder();
-        int shown = 0;
-        if (l != null) {
-            for (int i = 0; i < l.size() && shown < 10; i++) {
-                Epg.Prog p = l.get(i);
-                if (p.stop <= now) {
-                    continue;
-                }
-                boolean isNow = p.start <= now;
-                if (shown > 0) {
-                    b.append("\n\n");
-                }
-                b.append(isNow ? "▶ AHORA  " : "").append(hm.format(new java.util.Date(p.start))).append(" – ")
-                        .append(hm.format(new java.util.Date(p.stop))).append("\n").append(p.title);
-                if (isNow && p.desc.length() > 0) {
-                    b.append("\n").append(p.desc);
-                }
-                shown++;
+        List<Epg.Prog> l = Epg.upcoming(progsOf(c), now, 10);
+        LinearLayout box = sheetBox();
+        sheetTitle(box, "📅  " + c.name, l.isEmpty() ? null : "Lo que está en el aire y lo que sigue");
+        View first = null;
+        for (int i = 0; i < l.size(); i++) {
+            Epg.Prog p = l.get(i);
+            boolean isNow = p.start <= now;
+            if (i == 0) {
+                sectionLabel(box, isNow ? "Ahora" : "Lo próximo");
+            } else if (i == 1 && l.get(0).start <= now) {
+                sectionLabel(box, "Después");
+            }
+            View b = progBlock(p, isNow);
+            addRow(box, b);
+            if (first == null) {
+                first = b;
             }
         }
-        if (shown == 0) {
-            b.append(guide.isEmpty() ? "La guía de programación todavía se está cargando (o no hay internet)."
+        if (l.isEmpty()) {
+            TextView t = new TextView(this);
+            t.setText(guide.isEmpty() ? "La guía de programación todavía se está cargando (o no hay internet)."
                     : "No hay guía de programación para este canal.");
+            t.setTextColor(Color.argb(190, 255, 255, 255));
+            t.setTextSize(isTv ? 17 : 14);
+            t.setPadding(dp(4), dp(16), dp(4), dp(8));
+            box.addView(t);
         }
-        AlertDialog d = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
-                .setTitle(c.name)
-                .setMessage(b.toString())
-                .setPositiveButton("Cerrar", null)
-                .create();
-        d.setOnDismissListener(new DialogInterface.OnDismissListener() {
-            @Override
-            public void onDismiss(DialogInterface dialog) {
-                applyImmersive();
-            }
-        });
-        d.show();
+        sheet(box, false);
+        if (isTv && first != null) {
+            first.requestFocus();
+        }
+    }
+
+    /** Un programa en la hoja de programación: horario arriba, título, y la descripción si está en el aire. */
+    private View progBlock(Epg.Prog p, boolean isNow) {
+        LinearLayout b = new LinearLayout(this);
+        b.setOrientation(LinearLayout.VERTICAL);
+        b.setPadding(dp(14), dp(isTv ? 14 : 12), dp(14), dp(isTv ? 14 : 12));
+        b.setBackground(isTv ? pressable(TILE, 14) : round(TILE, 14));
+        b.setFocusable(isTv); // en la TV, para poder bajar por la lista con el control
+        TextView time = new TextView(this);
+        time.setText((isNow ? "▶  " : "") + hm.format(new java.util.Date(p.start)) + " – " + hm.format(new java.util.Date(p.stop)));
+        time.setTextColor(isNow ? ACCENT : Color.argb(150, 255, 255, 255));
+        time.setTextSize(isTv ? 14 : 12);
+        b.addView(time);
+        TextView title = new TextView(this);
+        title.setText(p.title);
+        title.setTextColor(Color.WHITE);
+        title.setTextSize(isTv ? 18 : 15);
+        if (isNow) {
+            title.setTypeface(Typeface.DEFAULT_BOLD);
+        }
+        title.setPadding(0, dp(3), 0, 0);
+        b.addView(title);
+        if (isNow && p.desc.length() > 0) {
+            TextView desc = new TextView(this);
+            desc.setText(p.desc);
+            desc.setTextColor(Color.argb(170, 255, 255, 255));
+            desc.setTextSize(isTv ? 15 : 13);
+            desc.setPadding(0, dp(6), 0, 0);
+            b.addView(desc);
+        }
+        return b;
     }
 
     // ------------------------------------------------------------------ otras fuentes de canales
@@ -2819,97 +2854,84 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
 
     /** Lista de países de la lista de canales (con cuántos canales tiene cada uno) para elegir uno. */
     private void pickCountry() {
-        final Map<String, Integer> counts = new HashMap<String, Integer>();
-        for (int i = 0; i < guideList.size(); i++) {
-            String c = guideList.get(i).country;
-            Integer n = counts.get(c);
-            counts.put(c, n == null ? 1 : n + 1);
-        }
-        final List<String> codes = new ArrayList<String>(counts.keySet());
-        Collections.sort(codes, new Comparator<String>() {
+        final List<Filters.Option> opts = Filters.countries(guideList);
+        final android.app.Dialog[] d = new android.app.Dialog[1];
+        LinearLayout box = sheetBox();
+        sheetTitle(box, "🌐  País del canal", "Elegí uno para ver solo sus canales en la guía");
+        View focus = addOption(box, d, "🌐", "Todos los países", guideList.size(), filterCountry == null, new Runnable() {
             @Override
-            public int compare(String a, String b) {
-                if (a.equals(b)) {
-                    return 0;
-                }
-                if (a.equals("ar")) {
-                    return -1; // Argentina primero
-                }
-                if (b.equals("ar")) {
-                    return 1;
-                }
-                if (a.length() == 0) {
-                    return 1; // "sin país" al final
-                }
-                if (b.length() == 0) {
-                    return -1;
-                }
-                return Labels.country(a).compareToIgnoreCase(Labels.country(b));
+            public void run() {
+                filterCountry = null;
+                refilter();
             }
         });
-        String[] items = new String[codes.size() + 1];
-        items[0] = "Todos los países (" + guideList.size() + ")";
-        for (int i = 0; i < codes.size(); i++) {
-            items[i + 1] = Labels.country(codes.get(i)) + " (" + counts.get(codes.get(i)) + ")";
+        for (int i = 0; i < opts.size(); i++) {
+            final String code = opts.get(i).code;
+            boolean on = code.equals(filterCountry);
+            View r = addOption(box, d, "📍", Labels.country(code), opts.get(i).count, on, new Runnable() {
+                @Override
+                public void run() {
+                    filterCountry = code;
+                    refilter();
+                }
+            });
+            if (on) {
+                focus = r;
+            }
         }
-        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
-                .setTitle("País del canal")
-                .setItems(items, new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface dialog, int which) {
-                        filterCountry = which == 0 ? null : codes.get(which - 1);
-                        refilter();
-                    }
-                })
-                .show();
+        d[0] = sheet(box, false);
+        if (isTv) {
+            focus.requestFocus();
+        }
     }
 
     /** Lo mismo con las categorías (un canal puede tener varias: "News;Sports"). */
     private void pickCategory() {
-        final Map<String, Integer> counts = new HashMap<String, Integer>();
-        for (int i = 0; i < guideList.size(); i++) {
-            String all = guideList.get(i).categories.trim();
-            if (all.length() == 0 || all.equalsIgnoreCase("undefined")) {
-                Integer n = counts.get("");
-                counts.put("", n == null ? 1 : n + 1);
-                continue;
-            }
-            for (String part : all.split(";")) {
-                String k = part.trim();
-                if (k.length() > 0) {
-                    Integer n = counts.get(k);
-                    counts.put(k, n == null ? 1 : n + 1);
-                }
-            }
-        }
-        final List<String> cats = new ArrayList<String>(counts.keySet());
-        Collections.sort(cats, new Comparator<String>() {
+        final List<Filters.Option> opts = Filters.categories(guideList);
+        final android.app.Dialog[] d = new android.app.Dialog[1];
+        LinearLayout box = sheetBox();
+        sheetTitle(box, "🏷️  Categoría del canal", "Elegí una para ver solo esos canales en la guía");
+        View focus = addOption(box, d, "🏷️", "Todas las categorías", guideList.size(), filterCategory == null, new Runnable() {
             @Override
-            public int compare(String a, String b) {
-                if (a.length() == 0) {
-                    return b.length() == 0 ? 0 : 1; // "sin categoría" al final
-                }
-                if (b.length() == 0) {
-                    return -1;
-                }
-                return Labels.category(a).compareToIgnoreCase(Labels.category(b));
+            public void run() {
+                filterCategory = null;
+                refilter();
             }
         });
-        String[] items = new String[cats.size() + 1];
-        items[0] = "Todas las categorías (" + guideList.size() + ")";
-        for (int i = 0; i < cats.size(); i++) {
-            items[i + 1] = Labels.category(cats.get(i)) + " (" + counts.get(cats.get(i)) + ")";
+        for (int i = 0; i < opts.size(); i++) {
+            final String cat = opts.get(i).code;
+            boolean on = cat.equals(filterCategory);
+            View r = addOption(box, d, "📂", Labels.category(cat), opts.get(i).count, on, new Runnable() {
+                @Override
+                public void run() {
+                    filterCategory = cat;
+                    refilter();
+                }
+            });
+            if (on) {
+                focus = r;
+            }
         }
-        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
-                .setTitle("Categoría del canal")
-                .setItems(items, new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface dialog, int which) {
-                        filterCategory = which == 0 ? null : cats.get(which - 1);
-                        refilter();
-                    }
-                })
-                .show();
+        d[0] = sheet(box, false);
+        if (isTv) {
+            focus.requestFocus();
+        }
+    }
+
+    /** Una opción de los filtros de la guía: cierra la hoja y aplica el filtro. La elegida lleva ✅. */
+    private View addOption(LinearLayout box, final android.app.Dialog[] d, String icon, String label, int count,
+            boolean selected, final Runnable action) {
+        View r = row(selected ? "✅" : icon, label, count == 1 ? "1 canal" : count + " canales", null, new Runnable() {
+            @Override
+            public void run() {
+                if (d[0] != null) {
+                    d[0].dismiss();
+                }
+                action.run();
+            }
+        });
+        addRow(box, r);
+        return r;
     }
 
     private final class GuideAdapter extends BaseAdapter {
@@ -3144,7 +3166,8 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
         return box;
     }
 
-    private void sheetTitle(LinearLayout box, String title, String sub) {
+    /** Título de la hoja y, si hay, el texto chico de abajo (que se devuelve para poder cambiarlo). */
+    private TextView sheetTitle(LinearLayout box, String title, String sub) {
         TextView t = new TextView(this);
         t.setText(title);
         t.setTextColor(Color.WHITE);
@@ -3159,7 +3182,9 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
             st.setMaxLines(3);
             st.setPadding(0, dp(4), 0, 0);
             box.addView(st);
+            return st;
         }
+        return null;
     }
 
     private void sectionLabel(LinearLayout box, String text) {
@@ -3738,68 +3763,85 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
 
     private void openCastDialog() {
         final List<CastDiscovery.Device> found = new ArrayList<CastDiscovery.Device>();
-        final ArrayAdapter<String> names = new ArrayAdapter<String>(
-                this, android.R.layout.simple_list_item_1, new ArrayList<String>());
-        names.add("Escribir la dirección IP…");
-
-        AlertDialog.Builder b = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert);
-        b.setTitle("Buscando TVs y Chromecasts en tu Wi-Fi…");
-        b.setAdapter(names, new DialogInterface.OnClickListener() {
+        LinearLayout box = sheetBox();
+        castSearchSub = sheetTitle(box, "📡  Chromecast / TV", "Buscando TVs y Chromecasts en tu Wi-Fi…");
+        final LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        box.addView(list);
+        fillCastList(list, found);
+        castDialog = sheet(box, false, new Runnable() {
             @Override
-            public void onClick(DialogInterface dialog, int which) {
-                if (which < found.size()) {
-                    CastDiscovery.Device d = found.get(which);
-                    if (d.dlna) {
-                        connectDlna(d);
-                    } else {
-                        connectCast(d.name, d.host, d.port);
-                    }
-                } else {
-                    askManualIp();
-                }
-            }
-        });
-        b.setNegativeButton("Cancelar", null);
-        castDialog = b.create();
-        castDialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
-            @Override
-            public void onDismiss(DialogInterface dialog) {
+            public void run() {
                 handler.removeCallbacks(noDevicesHint);
                 stopDiscovery();
                 castDialog = null;
-                if (!searchOpen) {
-                    applyImmersive();
-                }
+                castSearchSub = null;
             }
         });
+        if (isTv && list.getChildCount() > 0) {
+            list.getChildAt(0).requestFocus();
+        }
         discovery = new CastDiscovery(this, new CastDiscovery.Listener() {
             @Override
             public void onDevices(List<CastDiscovery.Device> devices) {
                 found.clear();
                 found.addAll(devices);
-                names.clear();
-                for (int i = 0; i < devices.size(); i++) {
-                    names.add(devices.get(i).label());
+                if (castDialog == null) {
+                    return;
                 }
-                names.add("Escribir la dirección IP…");
-                if (castDialog != null) {
-                    if (!devices.isEmpty()) {
+                boolean hadFocus = list.hasFocus();
+                fillCastList(list, found);
+                if (isTv && hadFocus && list.getChildCount() > 0) {
+                    list.getChildAt(0).requestFocus(); // la fila con foco se rehízo: el foco vuelve arriba
+                }
+                if (!devices.isEmpty()) {
                     handler.removeCallbacks(noDevicesHint);
-                    castDialog.setTitle("Elegí dónde ver");
-                }
+                    if (castSearchSub != null) {
+                        castSearchSub.setText("Elegí dónde ver");
+                    }
                 }
             }
         });
-        castDialog.show();
         discovery.start();
         handler.postDelayed(noDevicesHint, 8000);
+    }
+
+    /** Las TVs y Chromecasts encontrados y, al final, escribir la IP a mano. */
+    private void fillCastList(LinearLayout list, List<CastDiscovery.Device> devices) {
+        list.removeAllViews();
+        for (int i = 0; i < devices.size(); i++) {
+            final CastDiscovery.Device dev = devices.get(i);
+            addRow(list, row(dev.dlna ? "📺" : "📡", dev.name, (dev.dlna ? "TV (DLNA)" : "Chromecast") + " · " + dev.host, null,
+                    new Runnable() {
+                        @Override
+                        public void run() {
+                            if (castDialog != null) {
+                                castDialog.dismiss();
+                            }
+                            if (dev.dlna) {
+                                connectDlna(dev);
+                            } else {
+                                connectCast(dev.name, dev.host, dev.port);
+                            }
+                        }
+                    }));
+        }
+        addRow(list, row("⌨️", "Escribir la dirección IP…", "Solo Chromecast", null, new Runnable() {
+            @Override
+            public void run() {
+                if (castDialog != null) {
+                    castDialog.dismiss();
+                }
+                askManualIp();
+            }
+        }));
     }
 
     private final Runnable noDevicesHint = new Runnable() {
         @Override
         public void run() {
-            if (castDialog != null && discovery != null) {
-                castDialog.setTitle("No aparece ninguna TV. ¿Mismo Wi-Fi y TV prendida? Probá con la IP (solo Chromecast) ↓");
+            if (castSearchSub != null && discovery != null) {
+                castSearchSub.setText("No aparece ninguna TV. ¿Mismo Wi-Fi y TV prendida? Probá con la IP (solo Chromecast) ↓");
             }
         }
     };
@@ -3812,26 +3854,54 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
     }
 
     private void askManualIp() {
+        final android.app.Dialog[] d = new android.app.Dialog[1];
+        LinearLayout box = sheetBox();
+        sheetTitle(box, "⌨️  Dirección IP del Chromecast", "Tiene que estar en el mismo Wi-Fi que este equipo");
         final EditText input = new EditText(this);
         input.setHint("192.168.0.50");
         input.setText(prefs.getString("castIp", ""));
         input.setSingleLine(true);
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
-                .setTitle("Dirección IP del Chromecast")
-                .setView(input)
-                .setPositiveButton("Conectar", new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface dialog, int which) {
-                        String ip = input.getText().toString().trim();
-                        if (ip.length() > 0) {
-                            prefs.edit().putString("castIp", ip).apply();
-                            connectCast("Chromecast", ip, 8009);
-                        }
-                    }
-                })
-                .setNegativeButton("Cancelar", null)
-                .show();
+        input.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_GO);
+        input.setTextColor(Color.WHITE);
+        input.setHintTextColor(Color.argb(110, 255, 255, 255));
+        input.setTextSize(isTv ? 20 : 17);
+        input.setPadding(dp(14), dp(12), dp(14), dp(12));
+        input.setBackground(pressable(TILE, 14));
+        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ilp.topMargin = dp(16);
+        ilp.bottomMargin = dp(12);
+        box.addView(input, ilp);
+        final Runnable go = new Runnable() {
+            @Override
+            public void run() {
+                String ip = input.getText().toString().trim();
+                if (ip.length() == 0) {
+                    toast("Escribí la dirección IP");
+                    return;
+                }
+                d[0].dismiss();
+                prefs.edit().putString("castIp", ip).apply();
+                connectCast("Chromecast", ip, 8009);
+            }
+        };
+        input.setOnEditorActionListener(new TextView.OnEditorActionListener() {
+            @Override
+            public boolean onEditorAction(TextView v, int actionId, KeyEvent event) {
+                go.run();
+                return true;
+            }
+        });
+        addRow(box, row("🔌", "Conectar", null, null, go));
+        d[0] = sheet(box, false);
+        android.view.Window w = d[0].getWindow();
+        if (w != null) { // que el teclado empuje la hoja hacia arriba en vez de taparla
+            w.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+                    | android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE);
+        }
+        input.requestFocus();
+        input.setSelection(input.getText().length());
     }
 
     private void connectCast(String name, String host, int port) {
