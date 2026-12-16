@@ -276,6 +276,16 @@ public final class Sources {
         return (k.length() == 0 ? c.url : k) + "|" + c.country;
     }
 
+    /** Posición del canal con esa clave (ver {@link #keyOf}) en la lista, o {@code fallback} si no está. */
+    public static int indexOfKey(java.util.List<M3u.Channel> l, String key, int fallback) {
+        for (int i = 0; i < l.size(); i++) {
+            if (keyOf(l.get(i)).equals(key)) {
+                return i;
+            }
+        }
+        return fallback;
+    }
+
     /** Máximo de direcciones alternativas que se guardan por canal. */
     static final int MAX_ALTS = 8;
 
