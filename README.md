@@ -37,6 +37,7 @@ Abrís la app y empieza a reproducir. Deslizás (o usás ▲ ▼ del control) pa
 - **Guía** con grilla de logos y pestañas: ⭐ Favoritos · 🇦🇷 Argentina · ⚽ Fútbol · 📰 Noticias · 🎙️ Streaming · 🌍 Documentales · 🎬 Películas · 🕘 Recientes · 📺 Todo · 🧭 Interior y más.
 - **Pestaña Argentina como una grilla de cable:** después de El Trece, ESPN Premium y Telefe Buenos Aires vienen unos 45 canales por categoría (aire, noticias, deportes, películas y series, interés general, cultura, infantiles y música), los más vistos primero. Los canales del interior, radios, religiosos y otras versiones del mismo canal no se borran: pasan a **🧭 Interior y más**.
 - En Fútbol, Noticias, Documentales y Películas aparecen **primero los canales argentinos**.
+- **🌍 Documentales:** después de los argentinos vienen, en este orden, los de la lista de 22 (Discovery, Animal Planet, TLC, HGTV, Food Network, History, NatGeo y demás) que tengan una señal **gratis y publicada por el propio dueño**. Hoy son tres: HGTV y Food Network de Italia (en italiano) y National Geographic Abu Dhabi (en árabe). El resto no tiene versión gratis y legal.
 - **Noticias argentinas en vivo:** TN, C5N, A24, Crónica TV y LN+ siempre están, con el vivo de YouTube de cada canal. C5N, LN+ y Crónica entran solo así; TN y A24 lo tienen de respaldo de su señal de siempre.
 - **🎙️ Streaming:** los canales de streaming argentinos en vivo (Luzu TV, Bondi Live, Olga, La Casa, AZZ, Urbana Play, Vorterix, Gelatina, Blender y Neura), los más vistos primero. Solo aparecen como vivos mientras están transmitiendo.
 - Búsqueda por nombre y filtros por **país** y **categoría**.
@@ -170,6 +171,15 @@ TN, C5N, A24, Crónica TV y LN+ transmiten las 24 horas, gratis, en el vivo de s
 - Si el canal ya está en las listas con otra señal (TN y A24), YouTube queda como **última señal de respaldo**: primero se prueba la de siempre.
 - Si no está (C5N, LN+, Crónica), se agrega y la grilla lo pone en su lugar en 🇦🇷 Argentina y 📰 Noticias. Esos no se ocultan como caídos y, si YouTube los bloquea, avisan y ofrecen abrir el vivo en la app de YouTube, en vez de saltar al siguiente.
 
+### Los 22 de Documentales
+
+La lista y su orden están en `Documentales.java` (`BRANDS`). Solo se destacan las señales que el propio dueño publica gratis (`OFFICIAL`):
+
+- **HGTV** y **Food Network**: Warner Bros. Discovery las transmite abiertas en Italia (en italiano). Pueden no andar fuera de Italia.
+- **National Geographic**: Abu Dhabi Media publica abierta la de Abu Dhabi (en árabe).
+
+Las copias de Discovery, History, NatGeo y demás que aparecen en algunas listas, con IPs sueltas o de cableoperadores, son señales pagas retransmitidas sin permiso: **no se destacan**. Los otros 19 no tienen hoy versión gratis y legal. People+Arts y Liv pasaron a ser Investigation Discovery; Discovery Travel & Living pasó a ser TLC; Discovery Civilization cerró en 2022. Si alguna marca abre una señal gratis, se suma a `OFFICIAL` y aparece sola en su lugar.
+
 ### Canales de streaming
 
 La pestaña **🎙️ Streaming** no sale de una lista: los canales están escritos en `Streaming.java`. Cada uno apunta a la página `youtube.com/@canal/live`, que siempre lleva al vivo del día, así que no hace falta saber el id del video. Al verificar el canal, la app lee esa página, saca la lista **HLS** que YouTube publica para los vivos y la reproduce como cualquier otro canal. Olga y Vorterix tienen además su canal de **Twitch** de respaldo, y Luzu su canal de **Kick** (`kick.com/luzutv`): si YouTube no anda, se prueba el otro. De Kick se leen los datos públicos del canal (`kick.com/api/v2/channels/canal`), que dicen si está en vivo y cuál es su lista HLS. Para sumar otro canal que se mude a Kick alcanza con escribir su canal en `Streaming.CHANNELS`.
@@ -278,7 +288,7 @@ Android solo instala una actualización encima de otra si las dos están firmada
 ./build.sh test
 ```
 
-Corren en la JVM, sin celular. Cubren el lector de listas M3U, el orden de canales, la verificación de canales, el protocolo Cast con un Chromecast simulado, DLNA con una TV simulada, el relé de video, las fuentes, la unificación de duplicados, las pestañas, la grilla de cable, la guía de programación, los avisos de programas, exportar e importar favoritos (con la página para recibirlos simulada), el chequeo de IPTV4FREE y los canales de streaming (con un YouTube, un Twitch y un Kick simulados).
+Corren en la JVM, sin celular. Cubren el lector de listas M3U, el orden de canales, la verificación de canales, el protocolo Cast con un Chromecast simulado, DLNA con una TV simulada, el relé de video, las fuentes, la unificación de duplicados, las pestañas, la grilla de cable, la guía de programación, los avisos de programas, exportar e importar favoritos (con la página para recibirlos simulada), los 22 de Documentales, el chequeo de IPTV4FREE y los canales de streaming (con un YouTube, un Twitch y un Kick simulados).
 
 Para sumar pruebas con datos reales, pasá rutas a archivos bajados:
 
@@ -312,6 +322,7 @@ src/app/tvcanales/
   ChannelOrder.java      orden de la lista principal (El Trece, ESPN Premium, Telefe BA, lista elegida…)
   Sources.java           fuentes extra, unión y unificación de canales repetidos
   Tabs.java              pestañas: Argentina, Fútbol, Noticias, Documentales, Películas…
+  Documentales.java      los 22 canales de Documentales, su orden y cuáles tienen señal oficial y gratis
   Grilla.java            grilla de cable de la pestaña Argentina: qué canales entran y en qué orden
   Streaming.java         pestaña Streaming y noticias por YouTube: canales, y cómo llegar a su vivo en YouTube, Twitch o Kick
   Labels.java            nombres de países y categorías en castellano
@@ -350,6 +361,7 @@ Decisiones de diseño:
 
 | Versión | Cambios |
 |---|---|
+| **3.8** | **Documentales con los 22 canales:** después de los argentinos van, en orden, los de la lista que tienen señal gratis y oficial (hoy HGTV, Food Network y National Geographic). Las copias pagas sin permiso no se destacan |
 | **3.7** | **Pasar favoritos y ajustes a otro equipo:** Ajustes → Exportar arma un código; en la TV, Ajustes → Recibir desde el celular lo toma desde el navegador del celular (mismo Wi-Fi). Los favoritos se suman, los ajustes se reemplazan, y siempre pregunta antes |
 | **3.6** | **Avisame cuando empiece:** en Programación se toca un programa que viene y llega una notificación cuando arranca; tocarla abre ese canal. Sin permisos nuevos |
 | **3.5** | **Kick de respaldo:** si el vivo de YouTube de Luzu TV no anda, se prueba su canal de Kick. Si Kick frena el pedido, Diagnóstico lo dice (no lo confunde con "no está en vivo") |
