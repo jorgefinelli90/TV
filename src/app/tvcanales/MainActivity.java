@@ -215,6 +215,8 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
     private int castFailStreak;
     private CastDiscovery discovery;
     private android.app.Dialog castDialog;
+    private boolean updateQueued; // la búsqueda automática de actualización ya se programó en esta sesión
+    private Update.Info pendingInstall; // APK bajado, esperando que Android dé permiso para instalar
     private TextView castSearchSub; // el texto bajo el título de la hoja de Chromecast, cambia mientras busca
 
     private MediaPlayer mp;
@@ -661,6 +663,15 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
     protected void onResume() {
         super.onResume();
         resumed = true;
+        if (!updateQueued) {
+            updateQueued = true;
+            handler.postDelayed(updateTask, 20000); // después de que arranque el video, sin apurar a nadie
+        }
+        if (pendingInstall != null && canInstall()) { // volvió de darle el permiso a la app
+            Update.Info i = pendingInstall;
+            pendingInstall = null;
+            launchInstaller(i);
+        }
         if (channels.isEmpty()) {
             if (!loading) {
                 loadPlaylist();
@@ -2110,6 +2121,242 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
         skipNext(my);
     }
 
+    // ------------------------------------------------------------------ actualización desde GitHub
+
+    private final Runnable updateTask = new Runnable() {
+        @Override
+        public void run() {
+            if (Update.due(System.currentTimeMillis(), prefs.getLong("upd_checked", 0))) {
+                checkUpdate(false);
+            }
+        }
+    };
+
+    private int myVersionCode() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionCode;
+        } catch (Exception e) {
+            return Integer.MAX_VALUE; // si no se sabe, mejor no ofrecer nada
+        }
+    }
+
+    private String myVersionName() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (Exception e) {
+            return "?";
+        }
+    }
+
+    /** Lee apk/version.json en segundo plano (pesa unos bytes, así que se lee también con datos móviles). */
+    private void checkUpdate(final boolean manual) {
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                if (pendingInstall == null) { // lo que haya quedado de una actualización anterior ya no sirve
+                    ApkProvider.file(MainActivity.this).delete();
+                }
+                Update.Info info = null;
+                try {
+                    info = Update.parse(download(Update.JSON_URL));
+                } catch (Exception e) {
+                    log("Actualización: no se pudo leer version.json (" + e.getMessage() + ")");
+                }
+                final Update.Info found = info;
+                handler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        onUpdateInfo(found, manual);
+                    }
+                });
+            }
+        }).start();
+    }
+
+    private void onUpdateInfo(Update.Info info, boolean manual) {
+        if (info == null) {
+            if (manual) {
+                toast("No pude ver si hay versión nueva. Probá más tarde");
+            }
+            return;
+        }
+        int mine = myVersionCode();
+        if (!Update.isNewer(info, mine)) {
+            prefs.edit().putLong("upd_checked", System.currentTimeMillis()).apply();
+            if (manual) {
+                toast("Tenés la última versión (" + myVersionName() + ")");
+            }
+            return;
+        }
+        log("Actualización: hay versión " + info.name + " (" + info.code + ")");
+        if (!manual) {
+            if (!Update.shouldAnnounce(info, mine, prefs.getInt("upd_announced", 0))) {
+                prefs.edit().putLong("upd_checked", System.currentTimeMillis()).apply();
+                return; // de esta versión ya avisé: queda en Ajustes → Buscar actualización
+            }
+            if (!resumed || inPip || searchOpen || menuOpen) {
+                return; // no se interrumpe: avisa la próxima vez que se abra la app
+            }
+        }
+        prefs.edit().putLong("upd_checked", System.currentTimeMillis()).putInt("upd_announced", info.code).apply();
+        showUpdateSheet(info);
+    }
+
+    private void showUpdateSheet(final Update.Info info) {
+        final android.app.Dialog[] d = new android.app.Dialog[1];
+        LinearLayout box = sheetBox();
+        sheetTitle(box, "⬇️  Hay una versión nueva", "TV Canales " + info.name + " · tenés la " + myVersionName());
+        if (info.notes.length() > 0) {
+            sectionLabel(box, "Novedades");
+            TextView t = new TextView(this);
+            t.setText(info.notes);
+            t.setTextColor(Color.argb(215, 255, 255, 255));
+            t.setTextSize(isTv ? 17 : 14);
+            t.setPadding(dp(4), 0, dp(4), dp(8));
+            box.addView(t);
+        }
+        sectionLabel(box, metered() ? "Estás con datos móviles" : "¿La instalo?");
+        List<View> tiles = new ArrayList<View>();
+        tiles.add(tile("⬇️", metered() ? "Bajar igual" : "Actualizar", true, new Runnable() {
+            @Override
+            public void run() {
+                d[0].dismiss();
+                downloadUpdate(info);
+            }
+        }));
+        tiles.add(tile("🕐", "Ahora no", true, new Runnable() {
+            @Override
+            public void run() {
+                d[0].dismiss();
+            }
+        }));
+        tileGrid(box, tiles);
+        d[0] = sheet(box, false);
+        if (isTv) {
+            tiles.get(metered() ? 1 : 0).requestFocus();
+        }
+    }
+
+    /** Dónde se guarda el APK: el instalador lo lee por ApkProvider (Android 7+) o como archivo (Android 5 y 6). */
+    private java.io.File updateFile() {
+        if (Build.VERSION.SDK_INT >= 24) {
+            return ApkProvider.file(this);
+        }
+        java.io.File ext = getExternalCacheDir();
+        return new java.io.File(ext != null ? ext : getCacheDir(), "tvcanales.apk");
+    }
+
+    private void downloadUpdate(final Update.Info info) {
+        toast("Bajando la versión " + info.name + "…");
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                java.io.File f = updateFile();
+                java.io.File dir = f.getParentFile();
+                if (dir != null) {
+                    dir.mkdirs();
+                }
+                String err = downloadToFile(Update.APK_URL, f);
+                String problem = err;
+                if (err == null) {
+                    android.content.pm.PackageInfo pi = getPackageManager().getPackageArchiveInfo(f.getPath(), 0);
+                    if (pi == null || !Update.apkMatches(pi.packageName, pi.versionCode, info)) {
+                        problem = "el APK no es la versión " + info.name;
+                        f.delete();
+                    }
+                }
+                final String why = problem;
+                log("Actualización: " + (why == null ? "APK " + info.name + " bajado" : "falló la descarga (" + why + ")"));
+                handler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (why != null) {
+                            toast(why.startsWith("el APK") ? "Lo que hay en GitHub todavía no es la " + info.name + ". Probá más tarde"
+                                    : "No se pudo bajar la actualización. Probá más tarde");
+                            return;
+                        }
+                        if (canInstall()) {
+                            launchInstaller(info);
+                        } else {
+                            askInstallPermission(info);
+                        }
+                    }
+                });
+            }
+        }).start();
+    }
+
+    /** Desde Android 8 el usuario le tiene que dar permiso a la app (una sola vez) para instalar actualizaciones. */
+    private boolean canInstall() {
+        if (Build.VERSION.SDK_INT < 26) {
+            return true;
+        }
+        try {
+            Object r = PackageManager.class.getMethod("canRequestPackageInstalls").invoke(getPackageManager());
+            return Boolean.TRUE.equals(r);
+        } catch (Exception e) {
+            return true; // si no se puede saber, se prueba directo: Android pide el permiso él mismo
+        }
+    }
+
+    private void askInstallPermission(final Update.Info info) {
+        final android.app.Dialog[] d = new android.app.Dialog[1];
+        LinearLayout box = sheetBox();
+        sheetTitle(box, "🔐  Falta un permiso", "Android pide permiso una sola vez para que TV Canales instale sus "
+                + "actualizaciones. Activá «Permitir de esta fuente» y volvé: la instalación sigue sola");
+        List<View> tiles = new ArrayList<View>();
+        tiles.add(tile("⚙️", "Dar permiso", true, new Runnable() {
+            @Override
+            public void run() {
+                d[0].dismiss();
+                pendingInstall = info;
+                try {
+                    startActivity(new Intent("android.settings.MANAGE_UNKNOWN_APP_SOURCES",
+                            Uri.parse("package:" + getPackageName())));
+                } catch (Exception e) {
+                    pendingInstall = null;
+                    launchInstaller(info); // sin esa pantalla, el instalador pide el permiso él mismo
+                }
+            }
+        }));
+        tiles.add(tile("🕐", "Ahora no", true, new Runnable() {
+            @Override
+            public void run() {
+                d[0].dismiss();
+            }
+        }));
+        tileGrid(box, tiles);
+        d[0] = sheet(box, false);
+        if (isTv) {
+            tiles.get(0).requestFocus();
+        }
+    }
+
+    private void launchInstaller(Update.Info info) {
+        java.io.File f = updateFile();
+        if (!f.isFile()) {
+            toast("La actualización se borró. Buscala de nuevo en Ajustes");
+            return;
+        }
+        Uri uri;
+        if (Build.VERSION.SDK_INT >= 24) {
+            uri = ApkProvider.uri();
+        } else {
+            f.setReadable(true, false); // el instalador es otra app y lo tiene que poder leer
+            uri = Uri.fromFile(f);
+        }
+        Intent i = new Intent(Intent.ACTION_VIEW);
+        i.setDataAndType(uri, "application/vnd.android.package-archive");
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+        try {
+            log("Actualización: abriendo el instalador para la " + info.name);
+            startActivity(i);
+        } catch (Exception e) {
+            log("Actualización: no hay instalador (" + e.getClass().getSimpleName() + ")");
+            toast("Este equipo no deja instalar desde la app. Bajá la " + info.name + " desde GitHub");
+        }
+    }
+
     // ------------------------------------------------------------------ precarga del canal siguiente
 
     private boolean metered() {
@@ -3435,6 +3682,15 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
                             handler.removeCallbacks(preloadTask);
                             releasePre();
                         }
+                    }
+                }));
+        sectionLabel(box, "Actualizaciones");
+        addRow(box, row("⬇️", "Buscar actualización", "Tenés la versión " + myVersionName() + ". Se fija sola cada 12 horas",
+                null, new Runnable() {
+                    @Override
+                    public void run() {
+                        toast("Buscando versión nueva…");
+                        checkUpdate(true);
                     }
                 }));
         if (pipSupported()) {
