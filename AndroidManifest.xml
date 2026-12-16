@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="app.tvcanales"
-    android:versionCode="16"
-    android:versionName="2.5">
+    android:versionCode="17"
+    android:versionName="2.6">
 
     <uses-sdk
         android:minSdkVersion="21"
@@ -16,6 +16,8 @@
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Actualización desde GitHub: abrir el instalador de Android con el APK nuevo (el usuario confirma) -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <uses-feature
         android:name="android.software.leanback"
@@ -48,5 +50,12 @@
         <service
             android:name=".CastService"
             android:exported="false" />
+
+        <!-- Le pasa al instalador el APK de la actualización (solo ese archivo, solo lectura) -->
+        <provider
+            android:name=".ApkProvider"
+            android:authorities="app.tvcanales.update"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>
