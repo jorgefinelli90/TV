@@ -50,6 +50,7 @@ Abrís la app y empieza a reproducir. Deslizás (o usás ▲ ▼ del control) pa
 - ⏰ **Temporizador de apagado:** 15 min a 2 h; avisa un minuto antes.
 - 🔔 **Avisame cuando empiece:** en **Programación**, tocá un programa que todavía no empezó y te llega una notificación cuando arranca. Tocarla abre ese canal. Otro toque al programa quita el aviso.
 - 🖼️ **Ventana flotante (Picture-in-Picture)**, con botones de canal anterior y siguiente. Puede activarse sola al salir de la app.
+- 📲 **Pasar favoritos y ajustes a otro equipo:** *Ajustes → Exportar* arma un código de texto (favoritos, recientes, orden de pestañas, fuentes y ajustes). En la TV, *Ajustes → Recibir desde el celular* muestra una dirección para abrir en el navegador del celular y pegar el código; la TV pregunta antes de importar. También se puede importar un código copiado en el mismo equipo.
 - 📡 **Chromecast y TVs con DLNA** (Samsung, LG, Philips, Sony…). El cambio de canal y el volumen se manejan desde el celular.
 - 📊 **Estado y diagnóstico:** muestra qué listas cargaron, cuántos canales andan, si la guía se bajó y los últimos errores. Se puede **compartir** como texto.
 
@@ -99,7 +100,7 @@ Si Android dice que *el paquete entra en conflicto con uno existente*, es porque
 | Permiso | Para qué |
 |---|---|
 | Internet / estado de red | Bajar las listas, la guía y los videos; no gastar datos móviles de más |
-| Wi-Fi / multicast | Encontrar Chromecasts y TVs en tu red |
+| Wi-Fi / multicast | Encontrar Chromecasts y TVs en tu red. *Recibir desde el celular* abre una página en la red de la casa (puerto 8765) solo mientras esa pantalla está abierta |
 | Servicio en primer plano, wake lock, notificaciones | Que la transmisión a la TV siga con la pantalla del celular apagada, con su notificación para cortarla. Las notificaciones también son para los avisos de "Avisame cuando empiece" |
 | Instalar paquetes | Abrir el instalador de Android con la versión nueva bajada de este repo. Siempre confirmás vos |
 
@@ -277,7 +278,7 @@ Android solo instala una actualización encima de otra si las dos están firmada
 ./build.sh test
 ```
 
-Corren en la JVM, sin celular. Cubren el lector de listas M3U, el orden de canales, la verificación de canales, el protocolo Cast con un Chromecast simulado, DLNA con una TV simulada, el relé de video, las fuentes, la unificación de duplicados, las pestañas, la grilla de cable, la guía de programación, los avisos de programas, el chequeo de IPTV4FREE y los canales de streaming (con un YouTube, un Twitch y un Kick simulados).
+Corren en la JVM, sin celular. Cubren el lector de listas M3U, el orden de canales, la verificación de canales, el protocolo Cast con un Chromecast simulado, DLNA con una TV simulada, el relé de video, las fuentes, la unificación de duplicados, las pestañas, la grilla de cable, la guía de programación, los avisos de programas, exportar e importar favoritos (con la página para recibirlos simulada), el chequeo de IPTV4FREE y los canales de streaming (con un YouTube, un Twitch y un Kick simulados).
 
 Para sumar pruebas con datos reales, pasá rutas a archivos bajados:
 
@@ -327,6 +328,8 @@ src/app/tvcanales/
   CastService.java       servicio en primer plano mientras se transmite
   Reminders.java         "Avisame cuando empiece": lista de avisos, cuándo avisar y cuándo despertar
   ReminderReceiver.java  la alarma del aviso: muestra la notificación y programa la siguiente
+  Backup.java            exportar e importar favoritos y ajustes: el código de texto y qué claves se pasan
+  ImportServer.java      página chiquita en la red de la casa para mandar el código desde el celular a la TV
   MiniJson.java          JSON mínimo
   Filters.java           opciones de los filtros de país y categoría de la guía
   Preload.java           cuándo se precarga el canal siguiente y cuál
@@ -347,6 +350,7 @@ Decisiones de diseño:
 
 | Versión | Cambios |
 |---|---|
+| **3.7** | **Pasar favoritos y ajustes a otro equipo:** Ajustes → Exportar arma un código; en la TV, Ajustes → Recibir desde el celular lo toma desde el navegador del celular (mismo Wi-Fi). Los favoritos se suman, los ajustes se reemplazan, y siempre pregunta antes |
 | **3.6** | **Avisame cuando empiece:** en Programación se toca un programa que viene y llega una notificación cuando arranca; tocarla abre ese canal. Sin permisos nuevos |
 | **3.5** | **Kick de respaldo:** si el vivo de YouTube de Luzu TV no anda, se prueba su canal de Kick. Si Kick frena el pedido, Diagnóstico lo dice (no lo confunde con "no está en vivo") |
 | **3.4** | **C5N, LN+ y Crónica TV en vivo** desde el vivo de YouTube de cada canal, en su lugar de la grilla (Argentina y Noticias). TN y A24 suman YouTube como señal de respaldo. Si YouTube los bloquea, avisa y ofrece abrirlos en la app de YouTube |
