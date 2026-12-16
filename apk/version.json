@@ -1,11 +1,9 @@
 {
-  "versionCode": 18,
-  "versionName": "2.7",
+  "versionCode": 19,
+  "versionName": "2.8",
   "novedades": [
-    "Guía de programación argentina nueva (más canales con \"Ahora / Después\")",
-    "Todas las ventanas con el mismo estilo que el menú",
-    "Ajustes: interruptor para precargar el canal siguiente",
-    "Se actualiza sola desde GitHub",
-    "Grilla: los logos ya no muestran letras por detrás; buscador oscuro"
+    "Pestaña Argentina ordenada como grilla de cable, los más vistos primero",
+    "Interior, radios y religiosos en la pestaña nueva Interior y más",
+    "Favoritos es la primera pestaña"
   ]
 }
