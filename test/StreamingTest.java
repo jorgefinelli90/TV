@@ -1,0 +1,386 @@
+import app.tvcanales.M3u;
+import app.tvcanales.Sources;
+import app.tvcanales.StreamProbe;
+import app.tvcanales.Streaming;
+import app.tvcanales.Tabs;
+
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpHandler;
+import com.sun.net.httpserver.HttpServer;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.lang.reflect.Field;
+import java.net.InetSocketAddress;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.Executors;
+
+/** Pruebas de la pestaña Streaming: la lista de canales, las pestañas y cómo se llega al vivo de YouTube y Twitch. */
+public class StreamingTest {
+    static int fails = 0;
+    static HttpServer server;
+    static String base;
+    static volatile String lastGqlBody = "";
+    static volatile String lastGqlClientId = "";
+    static volatile String lastPageUa = "";
+
+    static void check(boolean cond, String msg) {
+        if (!cond) {
+            fails++;
+            System.out.println("FALLA: " + msg);
+        } else {
+            System.out.println("ok:    " + msg);
+        }
+    }
+
+    // ------------------------------------------------------------------ servidor simulado (YouTube, Twitch, HLS)
+
+    static void reply(HttpExchange ex, int code, String type, byte[] body) throws IOException {
+        ex.getResponseHeaders().add("Content-Type", type);
+        ex.sendResponseHeaders(code, body.length == 0 ? -1 : body.length);
+        if (body.length > 0) {
+            OutputStream os = ex.getResponseBody();
+            try {
+                os.write(body);
+            } catch (IOException ignored) {
+                // el cliente corta apenas encuentra lo que busca
+            } finally {
+                try {
+                    os.close();
+                } catch (IOException ignored) {
+                }
+            }
+        }
+        ex.close();
+    }
+
+    static void text(String path, final int code, final String type, final String body) {
+        server.createContext(path, new HttpHandler() {
+            @Override
+            public void handle(HttpExchange ex) throws IOException {
+                reply(ex, code, type, body.getBytes("UTF-8"));
+            }
+        });
+    }
+
+    static byte[] tsBytes(int n) {
+        byte[] b = new byte[n];
+        for (int i = 0; i < n; i += 188) {
+            b[i] = 0x47;
+        }
+        return b;
+    }
+
+    static void hls(String dir) {
+        text(dir + "/master.m3u8", 200, "application/vnd.apple.mpegurl", "#EXTM3U\n"
+                + "#EXT-X-STREAM-INF:BANDWIDTH=1500000,RESOLUTION=1280x720,CODECS=\"avc1.4d401f,mp4a.40.2\"\nv720/index.m3u8\n"
+                + "#EXT-X-STREAM-INF:BANDWIDTH=6000000,RESOLUTION=1920x1080,CODECS=\"avc1.640028,mp4a.40.2\"\nv1080/index.m3u8\n");
+        for (String v : new String[] {"v720", "v1080"}) {
+            text(dir + "/" + v + "/index.m3u8", 200, "application/vnd.apple.mpegurl",
+                    "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2.0,\ns1.ts\n#EXTINF:2.0,\ns2.ts\n#EXTINF:2.0,\ns3.ts\n");
+            for (String s : new String[] {"s1.ts", "s2.ts", "s3.ts"}) {
+                server.createContext(dir + "/" + v + "/" + s, new HttpHandler() {
+                    @Override
+                    public void handle(HttpExchange ex) throws IOException {
+                        reply(ex, 200, "video/MP2T", tsBytes(4000));
+                    }
+                });
+            }
+        }
+    }
+
+    static String padding(int n) {
+        StringBuilder b = new StringBuilder(n + 32);
+        while (b.length() < n) {
+            b.append("<div class=\"x\">relleno de la página para que el dato quede lejos</div>\n");
+        }
+        return b.toString();
+    }
+
+    static String readAll(InputStream in) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buf = new byte[4096];
+        int n;
+        while ((n = in.read(buf)) >= 0) {
+            out.write(buf, 0, n);
+        }
+        return new String(out.toByteArray(), "UTF-8");
+    }
+
+    static void setupServer() throws IOException {
+        server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.setExecutor(Executors.newFixedThreadPool(16));
+        base = "http://127.0.0.1:" + server.getAddress().getPort();
+        hls("/yt");
+        hls("/hls/olgaenvivo");
+
+        // YouTube en vivo: la lista aparece a los 300 KB, escapada como en el JSON de la página
+        final String escaped = (base + "/yt/master.m3u8?expire=1&sig=abc").replace("/", "\\/").replace("&", "\\u0026");
+        final String live = "<html><head><title>Luzu TV - YouTube</title></head><body>" + padding(300 * 1024)
+                + "<script>var ytInitialPlayerResponse = {\"playabilityStatus\":{\"status\":\"OK\"},\"streamingData\":"
+                + "{\"expiresInSeconds\":\"21540\",\"hlsManifestUrl\":\"" + escaped + "\"},\"videoDetails\":"
+                + "{\"isLive\":true}};</script>" + padding(700 * 1024) + "</body></html>";
+        server.createContext("/@luzutv/live", new HttpHandler() {
+            @Override
+            public void handle(HttpExchange ex) throws IOException {
+                lastPageUa = ex.getRequestHeaders().getFirst("User-Agent");
+                reply(ex, 200, "text/html; charset=utf-8", live.getBytes("UTF-8"));
+            }
+        });
+        // /live que redirige al video del día
+        server.createContext("/@redirige/live", new HttpHandler() {
+            @Override
+            public void handle(HttpExchange ex) throws IOException {
+                ex.getResponseHeaders().add("Location", "/@luzutv/live");
+                ex.sendResponseHeaders(302, -1);
+                ex.close();
+            }
+        });
+        // Programado para más tarde: el video principal dice LIVE_STREAM_OFFLINE
+        text("/@programado/live", 200, "text/html", "<html><script>var ytInitialPlayerResponse = {\"playabilityStatus\":"
+                + "{\"status\":\"LIVE_STREAM_OFFLINE\",\"reason\":\"Programado\"}};</script>" + padding(200 * 1024) + "</html>");
+        // Sin vivo: YouTube muestra la página del canal (sin reproductor)
+        text("/@apagado/live", 200, "text/html", "<html><script>var ytInitialData = {\"contents\":{}};</script>"
+                + padding(100 * 1024) + "</html>");
+
+        // Twitch: permiso de reproducción y lista
+        server.createContext("/gql", new HttpHandler() {
+            @Override
+            public void handle(HttpExchange ex) throws IOException {
+                lastGqlClientId = String.valueOf(ex.getRequestHeaders().getFirst("Client-ID"));
+                String body = readAll(ex.getRequestBody());
+                lastGqlBody = body;
+                if (!"POST".equals(ex.getRequestMethod())) {
+                    reply(ex, 405, "text/plain", new byte[0]);
+                    return;
+                }
+                String resp = body.contains("\"noexiste\"")
+                        ? "{\"data\":{\"streamPlaybackAccessToken\":null}}"
+                        : "{\"data\":{\"streamPlaybackAccessToken\":{\"value\":\"{\\\"channel\\\":\\\"x\\\",\\\"expires\\\":1}\","
+                        + "\"signature\":\"f00d\",\"__typename\":\"PlaybackAccessToken\"}},\"extensions\":{}}";
+                reply(ex, 200, "application/json", resp.getBytes("UTF-8"));
+            }
+        });
+        server.createContext("/hls/olgaenvivo.m3u8", new HttpHandler() {
+            @Override
+            public void handle(HttpExchange ex) throws IOException {
+                String q = ex.getRequestURI().getRawQuery();
+                if (q == null || !q.contains("sig=f00d") || !q.contains("token=")) {
+                    reply(ex, 403, "text/plain", new byte[0]);
+                    return;
+                }
+                String m = "#EXTM3U\n#EXT-X-TWITCH-INFO:NODE=\"x\"\n"
+                        + "#EXT-X-STREAM-INF:BANDWIDTH=2200000,RESOLUTION=1280x720,CODECS=\"avc1.4D401F,mp4a.40.2\"\n"
+                        + base + "/hls/olgaenvivo/v720/index.m3u8\n"
+                        + "#EXT-X-STREAM-INF:BANDWIDTH=160000,CODECS=\"mp4a.40.2\"\n" + base + "/hls/olgaenvivo/audio.m3u8\n";
+                reply(ex, 200, "application/vnd.apple.mpegurl", m.getBytes("UTF-8"));
+            }
+        });
+        text("/hls/vorterixok.m3u8", 404, "application/json", "[{\"error\":\"Can not find channel\"}]");
+        server.start();
+    }
+
+    static void setStatic(String name, Object value) throws Exception {
+        Field f = Streaming.class.getDeclaredField(name);
+        f.setAccessible(true);
+        f.set(null, value);
+    }
+
+    // ------------------------------------------------------------------ pruebas
+
+    public static void main(String[] args) throws Exception {
+        listTests();
+        tabTests();
+        urlTests();
+        parseTests();
+        setupServer();
+        try {
+            probeTests();
+        } finally {
+            server.stop(0);
+        }
+        if (fails > 0) {
+            System.out.println(fails + " FALLAS (streaming)");
+            System.exit(1);
+        }
+        System.out.println("TODO OK (streaming)");
+    }
+
+    static void listTests() {
+        List<M3u.Channel> l = Streaming.channels();
+        check(l.size() == 10, "10 canales de streaming: " + l.size());
+        String[] want = {"Luzu TV", "Bondi Live", "Olga", "La Casa Streaming", "AZZ", "Urbana Play", "Vorterix", "Gelatina",
+            "Blender", "Neura"};
+        boolean same = l.size() == want.length;
+        for (int i = 0; same && i < want.length; i++) {
+            same = l.get(i).name.equals(want[i]);
+        }
+        check(same, "los más vistos en vivo primero (Data Trip nov. 2026) y después por vistas (YouTube Rating)");
+        Set<String> keys = new HashSet<String>();
+        boolean allYt = true;
+        boolean allAr = true;
+        for (M3u.Channel c : l) {
+            keys.add(Sources.keyOf(c));
+            allYt &= c.url.startsWith("https://www.youtube.com/@") && c.url.endsWith("/live")
+                    && Streaming.kindOf(c.url) == Streaming.YOUTUBE;
+            allAr &= c.country.equals("ar") && Streaming.isStreaming(c) && c.categories.equals("Streaming");
+        }
+        check(keys.size() == l.size(), "cada canal con su propia clave (favoritos y recientes no se pisan)");
+        check(allYt, "todos van a la página /live de YouTube, que siempre apunta al vivo del día (sin id de video)");
+        check(allAr, "todos argentinos, de la lista Streaming");
+        check(l.get(2).alts.size() == 1 && l.get(2).alts.get(0).url.equals("https://www.twitch.tv/olgaenvivo")
+                && Streaming.isStreaming(l.get(2).alts.get(0)), "Olga tiene Twitch de respaldo");
+        check(l.get(6).alts.size() == 1 && l.get(6).alts.get(0).url.equals("https://www.twitch.tv/vorterixok"),
+                "Vorterix tiene Twitch de respaldo");
+        check(l.get(0).alts.isEmpty(), "Luzu sin Twitch (lo dejó en 2025)");
+
+        List<M3u.Channel> base = new ArrayList<M3u.Channel>();
+        base.add(new M3u.Channel("El Trece", "http://x/13.m3u8", "ElTrece.ar@SD", null));
+        base.add(new M3u.Channel("ESPN Premium", "http://x/espn.m3u8", "ESPNPremium.ar", null));
+        List<M3u.Channel> all = Streaming.withStreaming(base);
+        check(all.size() == 12 && all.get(0) == base.get(0) && all.get(1) == base.get(1),
+                "se suman al final: el orden de inicio no cambia");
+        check(Streaming.withStreaming(all) == all, "si ya están, no se repiten");
+        check(Streaming.withStreaming(Collections.<M3u.Channel>emptyList()).size() == 10, "lista vacía => solo streaming");
+    }
+
+    static void tabTests() {
+        List<M3u.Channel> base = new ArrayList<M3u.Channel>();
+        base.add(new M3u.Channel("El Trece", "http://x/13.m3u8", "ElTrece.ar@SD", null, "General", "ar"));
+        base.add(new M3u.Channel("Canal 10 Córdoba", "http://x/c10.m3u8", "Canal10.ar@SD", null, "General", "ar"));
+        base.add(new M3u.Channel("TN", "http://x/tn.m3u8", "TN.ar@SD", null, "News", "ar"));
+        List<M3u.Channel> all = Streaming.withStreaming(base);
+        List<String> none = Collections.emptyList();
+
+        List<M3u.Channel> st = Tabs.build(Tabs.STREAMING, all, none, none);
+        check(st.size() == 10 && st.get(0).name.equals("Luzu TV") && st.get(9).name.equals("Neura"),
+                "pestaña Streaming: los 10, en orden");
+        check(Tabs.NAMES[Tabs.STREAMING].equals("Streaming") && Tabs.STREAMING == 9, "número nuevo (9): los guardados no cambian");
+        int pos = -1;
+        int count = 0;
+        for (int i = 0; i < Tabs.ORDER.length; i++) {
+            if (Tabs.ORDER[i] == Tabs.STREAMING) {
+                pos = i;
+                count++;
+            }
+        }
+        check(count == 1 && pos == 4, "Streaming se ve una vez, después de Noticias (5.ª)");
+        check(Tabs.ORDER[2] == Tabs.FOOTBALL && Tabs.ORDER[3] == Tabs.NEWS && Tabs.ORDER[0] == Tabs.FAVORITES,
+                "Favoritos, Argentina, Fútbol y Noticias no se mueven");
+        for (int t : new int[] {Tabs.ARGENTINA, Tabs.INTERIOR, Tabs.NEWS, Tabs.FOOTBALL, Tabs.DOCS, Tabs.MOVIES}) {
+            boolean clean = true;
+            for (M3u.Channel c : Tabs.build(t, all, none, none)) {
+                clean &= !Streaming.isStreaming(c);
+            }
+            check(clean, "los de streaming no se cuelan en " + Tabs.NAMES[t]);
+        }
+        check(Tabs.build(Tabs.ALL, all, none, none).size() == 13, "en Todo sí están (al final)");
+        List<String> favs = new ArrayList<String>();
+        favs.add(Sources.keyOf(st.get(2)));
+        List<M3u.Channel> f = Tabs.build(Tabs.FAVORITES, all, favs, none);
+        check(f.size() == 1 && f.get(0).name.equals("Olga"), "un canal de streaming se puede guardar en Favoritos");
+    }
+
+    static void urlTests() {
+        check(Streaming.kindOf("https://www.youtube.com/@luzutv/live") == Streaming.YOUTUBE, "youtube.com/@canal/live");
+        check(Streaming.kindOf("https://www.youtube.com/c/c5n/live") == Streaming.YOUTUBE, "youtube.com/c/canal/live (Free-TV)");
+        check(Streaming.kindOf("https://youtube.com/channel/UC123/live") == Streaming.YOUTUBE, "youtube.com/channel/id/live");
+        check(Streaming.kindOf("https://m.youtube.com/watch?v=abc") == Streaming.YOUTUBE, "watch?v= también");
+        check(Streaming.kindOf("https://www.twitch.tv/olgaenvivo") == Streaming.TWITCH, "twitch.tv/canal");
+        check(Streaming.twitchLogin("https://www.twitch.tv/OlgaEnVivo/") .equals("olgaenvivo"), "usuario de Twitch en minúsculas");
+        check(Streaming.kindOf("https://www.twitch.tv/videos/123") == Streaming.NONE, "un video viejo de Twitch no");
+        check(Streaming.kindOf("https://www.youtube.com/@luzutv") == Streaming.NONE, "la página del canal sin /live no");
+        check(Streaming.kindOf("https://youtube.com.ejemplo.net/x/live") == Streaming.NONE, "un host que imita a YouTube no");
+        check(Streaming.kindOf("https://ejemplo.net/youtube.com/live") == Streaming.NONE, "youtube.com en la ruta no cuenta");
+        check(Streaming.kindOf("http://x/13.m3u8") == Streaming.NONE && !Streaming.isLivePage("http://x/13.m3u8"),
+                "un canal común no es página en vivo");
+    }
+
+    static void parseTests() {
+        String page = "...\"streamingData\":{\"hlsManifestUrl\":\"https:\\/\\/manifest.googlevideo.com\\/api\\/manifest"
+                + "\\/hls_variant\\/expire\\/1\\/file\\/index.m3u8?a=1\\u0026b=2\"}...";
+        check("https://manifest.googlevideo.com/api/manifest/hls_variant/expire/1/file/index.m3u8?a=1&b=2"
+                .equals(Streaming.youtubeHls(page)), "saca la lista HLS de la página y la desescapa");
+        check(Streaming.youtubeHls("\"hlsManifestUrl\":\"https://manifest.googlevideo.com/api/cortad") == null,
+                "si la dirección quedó cortada, todavía no hay respuesta");
+        check(Streaming.youtubeHls("<html>sin vivo</html>") == null, "sin lista => null");
+        check(Streaming.youtubeHls("\"hlsManifestUrl\":\"javascript:alert(1)\"") == null, "solo direcciones http(s)");
+        check(Streaming.youtubeOffline("{\"playabilityStatus\":{\"status\":\"LIVE_STREAM_OFFLINE\"}}"), "programado => apagado");
+        check(!Streaming.youtubeOffline("{\"isUpcoming\":true}"), "un sugerido programado no corta la búsqueda");
+
+        String req = Streaming.twitchTokenRequest("olgaenvivo");
+        Object parsed = app.tvcanales.MiniJson.parse(req);
+        Map<String, Object> m = app.tvcanales.MiniJson.asMap(parsed);
+        Map<String, Object> vars = m == null ? null : app.tvcanales.MiniJson.asMap(m.get("variables"));
+        check(vars != null && "olgaenvivo".equals(vars.get("login")) && Boolean.TRUE.equals(vars.get("isLive")),
+                "el pedido a Twitch es JSON válido con el canal");
+        String[] tok = Streaming.twitchToken("{\"data\":{\"streamPlaybackAccessToken\":{\"value\":\"{\\\"a\\\":1}\","
+                + "\"signature\":\"abc\"}}}");
+        check(tok != null && tok[0].equals("{\"a\":1}") && tok[1].equals("abc"), "lee el permiso de Twitch");
+        check(Streaming.twitchToken("{\"data\":{\"streamPlaybackAccessToken\":null}}") == null, "canal inexistente => null");
+        check(Streaming.twitchToken("<html>error</html>") == null, "respuesta rara => null");
+        String u = Streaming.twitchHls("olgaenvivo", "{\"a\":1}", "abc");
+        check(u.startsWith("https://usher.ttvnw.net/api/channel/hls/olgaenvivo.m3u8?") && u.contains("sig=abc")
+                && u.contains("token=%7B%22a%22%3A1%7D") && u.contains("supported_codecs=avc1"),
+                "arma la lista de Twitch con el permiso codificado y solo H.264");
+    }
+
+    static void probeTests() throws Exception {
+        setStatic("testYoutubeHost", "127.0.0.1:" + server.getAddress().getPort());
+        setStatic("twitchGql", base + "/gql");
+        setStatic("twitchUsher", base + "/hls/");
+        File f = File.createTempFile("streaming", ".txt");
+        f.delete();
+        StreamProbe p = new StreamProbe(f, "stagefright/1.2 (Linux;Android 9)", 8000);
+
+        String yt = base + "/@luzutv/live";
+        check(Streaming.kindOf(yt) == Streaming.YOUTUBE, "el servidor simulado cuenta como YouTube");
+        StreamProbe.Result r = p.probeNow(yt, new HashMap<String, String>());
+        check(r.alive && r.playUrl != null && r.playUrl.startsWith(base + "/yt/v720/"),
+                "YouTube en vivo => reproduce su lista HLS, calidad liviana (" + r.reason + "): " + r.playUrl);
+        check(lastPageUa != null && lastPageUa.contains("Chrome"), "pide la página como navegador de escritorio");
+        check(p.state(yt) == StreamProbe.ALIVE && p.playUrl(yt).equals(r.playUrl), "recuerda la lista resuelta");
+
+        r = p.probeNow(base + "/@redirige/live", new HashMap<String, String>());
+        check(r.alive && r.playUrl.startsWith(base + "/yt/"), "sigue la redirección de /live al video del día");
+
+        String prog = base + "/@programado/live";
+        r = p.probeNow(prog, new HashMap<String, String>());
+        check(!r.alive && r.reason.equals("no está en vivo"), "programado => no está en vivo: " + r.reason);
+        check(p.remainingMs(prog) <= 10L * 60 * 1000, "no en vivo se recuerda como mucho 10 min (puede arrancar)");
+        r = p.probeNow(base + "/@apagado/live", new HashMap<String, String>());
+        check(!r.alive && r.reason.equals("no está en vivo"), "sin vivo (página del canal) => no está en vivo");
+        p.markDead(yt);
+        check(p.remainingMs(yt) <= 10L * 60 * 1000, "si falla el reproductor, se vuelve a probar en 10 min como mucho");
+        p.forget(yt);
+
+        String tw = "https://www.twitch.tv/olgaenvivo";
+        r = p.probeNow(tw, new HashMap<String, String>());
+        check(r.alive && r.playUrl.equals(base + "/hls/olgaenvivo/v720/index.m3u8"),
+                "Twitch en vivo => su lista HLS, sin la de solo audio (" + r.reason + "): " + r.playUrl);
+        check(lastGqlClientId.equals("kimne78kx3ncx6brgo4mv6wki5h1ko") && lastGqlBody.contains("\"olgaenvivo\""),
+                "pide el permiso a Twitch con el Client-ID público del reproductor web");
+        r = p.probeNow("https://www.twitch.tv/vorterixok", new HashMap<String, String>());
+        check(!r.alive, "Twitch sin vivo (404) => caído");
+        check(p.remainingMs("https://www.twitch.tv/vorterixok") <= 10L * 60 * 1000, "y se vuelve a mirar en 10 min");
+        r = p.probeNow("https://www.twitch.tv/noexiste", new HashMap<String, String>());
+        check(!r.alive && r.reason.equals("no está en vivo"), "canal de Twitch inexistente => no está en vivo");
+
+        // Al reiniciar la app se recuerda que andaba, pero sin la lista: hay que averiguarla de nuevo
+        p.probeNow(yt, new HashMap<String, String>());
+        p.save();
+        StreamProbe again = new StreamProbe(f, "x", 8000);
+        check(again.state(yt) == StreamProbe.UNKNOWN && again.playUrl(yt) == null,
+                "después de reiniciar, el canal de streaming se vuelve a resolver (no se reproduce la página)");
+        f.delete();
+    }
+}
