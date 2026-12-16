@@ -34,9 +34,10 @@ Abrís la app y empieza a reproducir. Deslizás (o usás ▲ ▼ del control) pa
 - **Ficha del canal** al cambiar: logo, número, país, categoría, de qué lista viene, calidad real del video y, si hay guía, *Ahora / Después*.
 
 **Encontrar**
-- **Guía** con grilla de logos y pestañas: ⭐ Favoritos · 🇦🇷 Argentina · ⚽ Fútbol · 📰 Noticias · 🌍 Documentales · 🎬 Películas · 🕘 Recientes · 📺 Todo · 🧭 Interior y más.
+- **Guía** con grilla de logos y pestañas: ⭐ Favoritos · 🇦🇷 Argentina · ⚽ Fútbol · 📰 Noticias · 🎙️ Streaming · 🌍 Documentales · 🎬 Películas · 🕘 Recientes · 📺 Todo · 🧭 Interior y más.
 - **Pestaña Argentina como una grilla de cable:** después de El Trece, ESPN Premium y Telefe Buenos Aires vienen unos 45 canales por categoría (aire, noticias, deportes, películas y series, interés general, cultura, infantiles y música), los más vistos primero. Los canales del interior, radios, religiosos y otras versiones del mismo canal no se borran: pasan a **🧭 Interior y más**.
 - En Fútbol, Noticias, Documentales y Películas aparecen **primero los canales argentinos**.
+- **🎙️ Streaming:** los canales de streaming argentinos en vivo (Luzu TV, Bondi Live, Olga, La Casa, AZZ, Urbana Play, Vorterix, Gelatina, Blender y Neura), los más vistos primero. Solo aparecen como vivos mientras están transmitiendo.
 - Búsqueda por nombre y filtros por **país** y **categoría**.
 - **Canales repetidos unificados:** si un canal viene de varias listas o en varias calidades, aparece una sola vez y las otras direcciones quedan de respaldo.
 - **Canales caídos ocultos**, o grises al final de la guía si así se elige.
@@ -153,7 +154,15 @@ Todo se baja de internet al abrir la app: **no hay canales dentro del APK**. Las
 | [Free-TV](https://github.com/Free-TV/IPTV) | ≈1.800 canales abiertos del mundo | Sí |
 | [iptv-org · completa](https://iptv-org.github.io/iptv/index.m3u) | Todos los idiomas | Sí |
 
-- Se descarta lo que el reproductor del celular no puede abrir: enlaces de **YouTube**, **DASH (.mpd)** y películas a pedido (VOD).
+- Se descarta lo que el reproductor del celular no puede abrir: enlaces de **YouTube**, **DASH (.mpd)** y películas a pedido (VOD). La excepción son los canales de la pestaña Streaming (abajo).
+
+### Canales de streaming
+
+La pestaña **🎙️ Streaming** no sale de una lista: los canales están escritos en `Streaming.java`. Cada uno apunta a la página `youtube.com/@canal/live`, que siempre lleva al vivo del día, así que no hace falta saber el id del video. Al verificar el canal, la app lee esa página, saca la lista **HLS** que YouTube publica para los vivos y la reproduce como cualquier otro canal. Olga y Vorterix tienen además su canal de **Twitch** de respaldo: si YouTube no anda, se prueba Twitch.
+
+Si un canal no está transmitiendo, queda como caído y se vuelve a mirar a los 10 minutos. Con datos móviles no se verifican de antemano: se resuelven recién cuando elegís el canal.
+
+El orden sale de los rankings de noviembre de 2026: primero los más vistos en vivo según [Data Trip](https://www.thedatatrip.com) (promedio de espectadores simultáneos en YouTube) y después, para los que no tienen ese dato, por vistas del mes según [YouTube Rating](https://youtuberating.com/argentina/streaming). Luzu dejó Twitch en 2025 y transmite en Kick, que la app no lee.
 - Para saber qué canales andan se combinan dos cosas: la verificación propia de la app y el [chequeo diario de IPTV4FREE](https://github.com/searadacunha/IPTV4FREE/tree/health).
 - Muchos canales son **gratuitos con publicidad** (Pluto TV) o señales que los propios canales publican. Algunos pueden estar **bloqueados por país** o caerse sin aviso: la app los saltea sola.
 
@@ -254,7 +263,7 @@ Android solo instala una actualización encima de otra si las dos están firmada
 ./build.sh test
 ```
 
-Corren en la JVM, sin celular. Cubren el lector de listas M3U, el orden de canales, la verificación de canales, el protocolo Cast con un Chromecast simulado, DLNA con una TV simulada, el relé de video, las fuentes, la unificación de duplicados, las pestañas, la grilla de cable, la guía de programación y el chequeo de IPTV4FREE.
+Corren en la JVM, sin celular. Cubren el lector de listas M3U, el orden de canales, la verificación de canales, el protocolo Cast con un Chromecast simulado, DLNA con una TV simulada, el relé de video, las fuentes, la unificación de duplicados, las pestañas, la grilla de cable, la guía de programación, el chequeo de IPTV4FREE y los canales de streaming (con un YouTube y un Twitch simulados).
 
 Para sumar pruebas con datos reales, pasá rutas a archivos bajados:
 
@@ -289,6 +298,7 @@ src/app/tvcanales/
   Sources.java           fuentes extra, unión y unificación de canales repetidos
   Tabs.java              pestañas: Argentina, Fútbol, Noticias, Documentales, Películas…
   Grilla.java            grilla de cable de la pestaña Argentina: qué canales entran y en qué orden
+  Streaming.java         pestaña Streaming: canales, y cómo llegar a su vivo en YouTube o Twitch
   Labels.java            nombres de países y categorías en castellano
   StreamProbe.java       verificación de canales (memoria de vivos y caídos)
   RemoteHealth.java      chequeo diario de IPTV4FREE
@@ -321,6 +331,7 @@ Decisiones de diseño:
 
 | Versión | Cambios |
 |---|---|
+| **2.9** | Pestaña nueva **🎙️ Streaming** con los canales de streaming argentinos en vivo (Luzu TV, Bondi Live, Olga, La Casa, AZZ, Urbana Play, Vorterix, Gelatina, Blender y Neura), los más vistos primero. Se reproducen desde el vivo de YouTube, con Twitch de respaldo para Olga y Vorterix |
 | **2.8** | **Pestaña Argentina ordenada como una grilla de cable**: por categoría y con los de más rating primero (SMAD para aire, Kantar IBOPE para cable). El interior, radios y religiosos pasan a la pestaña nueva **🧭 Interior y más**. Fútbol y Noticias ponen primero a los argentinos con más rating. **⭐ Favoritos** pasa a ser la primera pestaña |
 | **2.7** | Grilla: las iniciales de respaldo ya no se ven detrás de los logos; buscador oscuro y redondeado |
 | **2.6** | **Se actualiza desde GitHub**: avisa una vez por versión cuando hay una nueva en `apk/version.json`, la baja (con datos móviles pregunta antes) y abre el instalador de Android. *Ajustes → Buscar actualización* para buscar a mano |
