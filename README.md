@@ -170,11 +170,11 @@ TN, C5N, A24, Crónica TV y LN+ transmiten las 24 horas, gratis, en el vivo de s
 
 ### Canales de streaming
 
-La pestaña **🎙️ Streaming** no sale de una lista: los canales están escritos en `Streaming.java`. Cada uno apunta a la página `youtube.com/@canal/live`, que siempre lleva al vivo del día, así que no hace falta saber el id del video. Al verificar el canal, la app lee esa página, saca la lista **HLS** que YouTube publica para los vivos y la reproduce como cualquier otro canal. Olga y Vorterix tienen además su canal de **Twitch** de respaldo: si YouTube no anda, se prueba Twitch.
+La pestaña **🎙️ Streaming** no sale de una lista: los canales están escritos en `Streaming.java`. Cada uno apunta a la página `youtube.com/@canal/live`, que siempre lleva al vivo del día, así que no hace falta saber el id del video. Al verificar el canal, la app lee esa página, saca la lista **HLS** que YouTube publica para los vivos y la reproduce como cualquier otro canal. Olga y Vorterix tienen además su canal de **Twitch** de respaldo, y Luzu su canal de **Kick** (`kick.com/luzutv`): si YouTube no anda, se prueba el otro. De Kick se leen los datos públicos del canal (`kick.com/api/v2/channels/canal`), que dicen si está en vivo y cuál es su lista HLS. Para sumar otro canal que se mude a Kick alcanza con escribir su canal en `Streaming.CHANNELS`.
 
 Si un canal no está transmitiendo, queda como caído y se vuelve a mirar a los 10 minutos. Con datos móviles no se verifican de antemano: se resuelven recién cuando elegís el canal.
 
-El orden sale de los rankings de noviembre de 2026: primero los más vistos en vivo según [Data Trip](https://www.thedatatrip.com) (promedio de espectadores simultáneos en YouTube) y después, para los que no tienen ese dato, por vistas del mes según [YouTube Rating](https://youtuberating.com/argentina/streaming). Luzu dejó Twitch en 2025 y transmite en Kick, que la app no lee.
+El orden sale de los rankings de noviembre de 2026: primero los más vistos en vivo según [Data Trip](https://www.thedatatrip.com) (promedio de espectadores simultáneos en YouTube) y después, para los que no tienen ese dato, por vistas del mes según [YouTube Rating](https://youtuberating.com/argentina/streaming). Luzu dejó Twitch en 2025 y transmite en Kick.
 - Para saber qué canales andan se combinan dos cosas: la verificación propia de la app y el [chequeo diario de IPTV4FREE](https://github.com/searadacunha/IPTV4FREE/tree/health).
 - Muchos canales son **gratuitos con publicidad** (Pluto TV) o señales que los propios canales publican. Algunos pueden estar **bloqueados por país** o caerse sin aviso: la app los saltea sola.
 
@@ -275,7 +275,7 @@ Android solo instala una actualización encima de otra si las dos están firmada
 ./build.sh test
 ```
 
-Corren en la JVM, sin celular. Cubren el lector de listas M3U, el orden de canales, la verificación de canales, el protocolo Cast con un Chromecast simulado, DLNA con una TV simulada, el relé de video, las fuentes, la unificación de duplicados, las pestañas, la grilla de cable, la guía de programación, el chequeo de IPTV4FREE y los canales de streaming (con un YouTube y un Twitch simulados).
+Corren en la JVM, sin celular. Cubren el lector de listas M3U, el orden de canales, la verificación de canales, el protocolo Cast con un Chromecast simulado, DLNA con una TV simulada, el relé de video, las fuentes, la unificación de duplicados, las pestañas, la grilla de cable, la guía de programación, el chequeo de IPTV4FREE y los canales de streaming (con un YouTube, un Twitch y un Kick simulados).
 
 Para sumar pruebas con datos reales, pasá rutas a archivos bajados:
 
@@ -310,7 +310,7 @@ src/app/tvcanales/
   Sources.java           fuentes extra, unión y unificación de canales repetidos
   Tabs.java              pestañas: Argentina, Fútbol, Noticias, Documentales, Películas…
   Grilla.java            grilla de cable de la pestaña Argentina: qué canales entran y en qué orden
-  Streaming.java         pestaña Streaming y noticias por YouTube: canales, y cómo llegar a su vivo en YouTube o Twitch
+  Streaming.java         pestaña Streaming y noticias por YouTube: canales, y cómo llegar a su vivo en YouTube, Twitch o Kick
   Labels.java            nombres de países y categorías en castellano
   StreamProbe.java       verificación de canales (memoria de vivos y caídos)
   RemoteHealth.java      chequeo diario de IPTV4FREE
@@ -343,6 +343,7 @@ Decisiones de diseño:
 
 | Versión | Cambios |
 |---|---|
+| **3.5** | **Kick de respaldo:** si el vivo de YouTube de Luzu TV no anda, se prueba su canal de Kick. Si Kick frena el pedido, Diagnóstico lo dice (no lo confunde con "no está en vivo") |
 | **3.4** | **C5N, LN+ y Crónica TV en vivo** desde el vivo de YouTube de cada canal, en su lugar de la grilla (Argentina y Noticias). TN y A24 suman YouTube como señal de respaldo. Si YouTube los bloquea, avisa y ofrece abrirlos en la app de YouTube |
 | **3.3** | Acomodar a gusto: manteniendo 1 s una pestaña de la guía se arrastra a otro lugar de la barra, y en Favoritos se arrastran los canales para cambiar el orden (o a 🗑 para quitarlos). Con el control: OK sostenido 1 s y las flechas. El orden queda guardado |
 | **3.2** | YouTube: primero la página móvil como iPhone, después las apps de YouTube con versiones de 2026 (TV, web móvil, web, Android) y la sesión de visitante de la página. Si YouTube igual lo bloquea, un toque abre el vivo en la app de YouTube. El aviso ya no queda tapado por el cartel del canal (antes el toque no hacía nada). Diagnóstico dice qué contestó cada paso |

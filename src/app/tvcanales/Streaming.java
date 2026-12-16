@@ -29,26 +29,29 @@ public final class Streaming {
      *    AZZ 16.283 (deportes), Urbana Play 13.223 (radios), Vorterix 8.712.
      * 2. Sin cifra de vivo publicada, por vistas en YouTube de noviembre de 2026 (YouTube Rating): Gelatina 26,7 M,
      *    Blender 23,0 M, Neura 2,6 M.
-     * Columnas: nombre, usuario de YouTube (sin @), usuario de Twitch (vacío si no transmite ahí).
+     * Columnas: nombre, usuario de YouTube (sin @), usuario de Twitch y canal de Kick (vacíos si no transmite ahí).
      * Twitch solo para los que hoy transmiten ahí (Olga y Vorterix: activos en diciembre de 2026 según Streams Charts).
-     * Luzu dejó Twitch en octubre de 2025.
+     * Luzu dejó Twitch en octubre de 2025 y transmite en Kick (kick.com/luzutv). Para sumar otro canal que se mude a
+     * Kick alcanza con escribir su canal en la cuarta columna.
      */
     static final String[][] CHANNELS = {
-        {"Luzu TV", "luzutv", ""},
-        {"Bondi Live", "Bondi_liveok", ""},
-        {"Olga", "olgaenvivo_", "olgaenvivo"},
-        {"La Casa Streaming", "somoslacasa", ""},
-        {"AZZ", "somosazz", ""},
-        {"Urbana Play", "UrbanaPlayFM", ""},
-        {"Vorterix", "VorterixOficial", "vorterixok"},
-        {"Gelatina", "SomosGelatina", ""},
-        {"Blender", "estoesblender", ""},
-        {"Neura", "NeuraMedia", ""},
+        {"Luzu TV", "luzutv", "", "luzutv"},
+        {"Bondi Live", "Bondi_liveok", "", ""},
+        {"Olga", "olgaenvivo_", "olgaenvivo", ""},
+        {"La Casa Streaming", "somoslacasa", "", ""},
+        {"AZZ", "somosazz", "", ""},
+        {"Urbana Play", "UrbanaPlayFM", "", ""},
+        {"Vorterix", "VorterixOficial", "vorterixok", ""},
+        {"Gelatina", "SomosGelatina", "", ""},
+        {"Blender", "estoesblender", "", ""},
+        {"Neura", "NeuraMedia", "", ""},
     };
 
     // Direcciones de los servicios (se pueden cambiar en las pruebas para usar un servidor simulado).
     static String twitchGql = "https://gql.twitch.tv/gql";
     static String twitchUsher = "https://usher.ttvnw.net/api/channel/hls/";
+    /** Datos públicos de un canal de Kick (los mismos que lee su página): /api/v2/channels/{canal}. */
+    static String kickApi = "https://kick.com/api/v2/channels/";
     /** En las pruebas: un host simulado que se trata como si fuera youtube.com. */
     static String testYoutubeHost = null;
 
@@ -94,6 +97,7 @@ public final class Streaming {
     public static final int NONE = 0;
     public static final int YOUTUBE = 1;
     public static final int TWITCH = 2;
+    public static final int KICK = 3;
 
     private static final String HLS_KEY = "\"hlsManifestUrl\":\"";
     private static final Random RANDOM = new Random();
@@ -111,12 +115,19 @@ public final class Streaming {
         return "https://www.twitch.tv/" + login;
     }
 
-    /** Los canales de streaming, en orden: YouTube como señal principal y Twitch (si hay) como respaldo. */
+    public static String kickPage(String slug) {
+        return "https://kick.com/" + slug;
+    }
+
+    /** Los canales de streaming, en orden: YouTube como señal principal y Kick y Twitch (si hay) de respaldo. */
     public static List<M3u.Channel> channels() {
         List<M3u.Channel> out = new ArrayList<M3u.Channel>(CHANNELS.length);
         for (int i = 0; i < CHANNELS.length; i++) {
             String[] row = CHANNELS[i];
-            List<M3u.Channel> alts = new ArrayList<M3u.Channel>(1);
+            List<M3u.Channel> alts = new ArrayList<M3u.Channel>(2);
+            if (row[3].length() > 0) {
+                alts.add(channel(row[0], kickPage(row[3]), row[1], null));
+            }
             if (row[2].length() > 0) {
                 alts.add(channel(row[0], twitchPage(row[2]), row[1], null));
             }
@@ -286,7 +297,7 @@ public final class Streaming {
 
     // ------------------------------------------------------------------ páginas "en vivo"
 
-    /** YOUTUBE, TWITCH o NONE según la dirección: una página que hay que convertir antes de reproducir. */
+    /** YOUTUBE, TWITCH, KICK o NONE según la dirección: una página que hay que convertir antes de reproducir. */
     public static int kindOf(String url) {
         String host = host(url);
         if (host == null) {
@@ -300,6 +311,9 @@ public final class Streaming {
         }
         if ((host.equals("twitch.tv") || host.endsWith(".twitch.tv")) && twitchLogin(url) != null) {
             return TWITCH;
+        }
+        if ((host.equals("kick.com") || host.equals("www.kick.com")) && kickSlug(url) != null) {
+            return KICK;
         }
         return NONE;
     }
@@ -328,6 +342,28 @@ public final class Streaming {
             }
         }
         return login.toLowerCase();
+    }
+
+    /** "https://kick.com/luzutv" => "luzutv"; null si no es la página de un canal. */
+    public static String kickSlug(String url) {
+        String p = path(url);
+        if (p == null || p.length() < 2) {
+            return null;
+        }
+        String slug = p.substring(1);
+        if (slug.endsWith("/")) {
+            slug = slug.substring(0, slug.length() - 1);
+        }
+        if (slug.length() == 0 || slug.length() > 30) {
+            return null;
+        }
+        for (int i = 0; i < slug.length(); i++) {
+            char ch = slug.charAt(i);
+            if (!(ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' || ch >= '0' && ch <= '9' || ch == '_' || ch == '-')) {
+                return null;
+            }
+        }
+        return slug.toLowerCase();
     }
 
     private static String host(String url) {
@@ -565,6 +601,40 @@ public final class Streaming {
             b.append(c);
         }
         return b.toString();
+    }
+
+    // ------------------------------------------------------------------ Kick
+
+    /** Dirección de los datos del canal de Kick. */
+    public static String kickChannelApi(String slug) {
+        return kickApi + slug;
+    }
+
+    /** Cabeceras para pedirle a Kick los datos del canal (como su página en un navegador). */
+    public static void kickHeaders(Map<String, String> h) {
+        h.put("User-Agent", BROWSER_UA);
+        h.put("Accept", "application/json");
+        h.put("Accept-Language", "es-AR,es;q=0.9");
+    }
+
+    /**
+     * La lista HLS del vivo de Kick, sacada de los datos del canal: "playback_url" mientras "livestream" no sea null.
+     * null si no está en vivo, si el canal no existe o si la respuesta no sirve (por ejemplo, una página de control).
+     */
+    public static String kickHls(String json) {
+        try {
+            Map<String, Object> root = MiniJson.asMap(MiniJson.parse(json));
+            if (root == null || root.get("livestream") == null || MiniJson.asMap(root.get("livestream")) == null) {
+                return null;
+            }
+            if (Boolean.TRUE.equals(root.get("is_banned"))) {
+                return null;
+            }
+            String u = MiniJson.str(root.get("playback_url"));
+            return u != null && (u.startsWith("https://") || u.startsWith("http://")) ? u : null;
+        } catch (RuntimeException e) {
+            return null;
+        }
     }
 
     // ------------------------------------------------------------------ Twitch
