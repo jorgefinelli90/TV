@@ -34,7 +34,7 @@ Abrís la app y empieza a reproducir. Deslizás (o usás ▲ ▼ del control) pa
 - **Ficha del canal** al cambiar: logo, número, país, categoría, de qué lista viene, calidad real del video y, si hay guía, *Ahora / Después*.
 
 **Encontrar**
-- **Guía** con grilla de logos y pestañas: 🇦🇷 Argentina · ⚽ Fútbol · 📰 Noticias · 🌍 Documentales · 🎬 Películas · ⭐ Favoritos · 🕘 Recientes · 📺 Todo · 🧭 Interior y más.
+- **Guía** con grilla de logos y pestañas: ⭐ Favoritos · 🇦🇷 Argentina · ⚽ Fútbol · 📰 Noticias · 🌍 Documentales · 🎬 Películas · 🕘 Recientes · 📺 Todo · 🧭 Interior y más.
 - **Pestaña Argentina como una grilla de cable:** después de El Trece, ESPN Premium y Telefe Buenos Aires vienen unos 45 canales por categoría (aire, noticias, deportes, películas y series, interés general, cultura, infantiles y música), los más vistos primero. Los canales del interior, radios, religiosos y otras versiones del mismo canal no se borran: pasan a **🧭 Interior y más**.
 - En Fútbol, Noticias, Documentales y Películas aparecen **primero los canales argentinos**.
 - Búsqueda por nombre y filtros por **país** y **categoría**.
@@ -321,7 +321,7 @@ Decisiones de diseño:
 
 | Versión | Cambios |
 |---|---|
-| **2.8** | **Pestaña Argentina ordenada como una grilla de cable**: por categoría y con los de más rating primero (SMAD para aire, Kantar IBOPE para cable). El interior, radios y religiosos pasan a la pestaña nueva **🧭 Interior y más**. Fútbol y Noticias ponen primero a los argentinos con más rating |
+| **2.8** | **Pestaña Argentina ordenada como una grilla de cable**: por categoría y con los de más rating primero (SMAD para aire, Kantar IBOPE para cable). El interior, radios y religiosos pasan a la pestaña nueva **🧭 Interior y más**. Fútbol y Noticias ponen primero a los argentinos con más rating. **⭐ Favoritos** pasa a ser la primera pestaña |
 | **2.7** | Grilla: las iniciales de respaldo ya no se ven detrás de los logos; buscador oscuro y redondeado |
 | **2.6** | **Se actualiza desde GitHub**: avisa una vez por versión cuando hay una nueva en `apk/version.json`, la baja (con datos móviles pregunta antes) y abre el instalador de Android. *Ajustes → Buscar actualización* para buscar a mano |
 | **2.5** | Interruptor **Precargar el canal siguiente** en Ajustes (prendido de fábrica). Apagado, la app no prepara el canal de al lado y el diagnóstico lo muestra |

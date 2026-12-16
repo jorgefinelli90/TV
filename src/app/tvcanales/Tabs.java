@@ -24,7 +24,7 @@ public final class Tabs {
     /** Ícono de cada pestaña, por su número. */
     public static final String[] ICONS = {"🇦🇷", "🌍", "🎬", "⭐", "🕘", "📺", "📰", "⚽", "🧭"};
     /** Orden en que se muestran ("Interior y más" al final, para que no moleste). */
-    public static final int[] ORDER = {ARGENTINA, FOOTBALL, NEWS, DOCS, MOVIES, FAVORITES, RECENT, ALL, INTERIOR};
+    public static final int[] ORDER = {FAVORITES, ARGENTINA, FOOTBALL, NEWS, DOCS, MOVIES, RECENT, ALL, INTERIOR};
 
     private static final String[] DOC_CATS = {"documentary", "science", "history", "nature", "travel", "animals"};
     private static final String[] DOC_WORDS = {"document", "docu", "histor", "natur", "discovery", "animal",

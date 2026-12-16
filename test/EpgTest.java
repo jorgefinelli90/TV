@@ -379,8 +379,9 @@ public class EpgTest {
         check(docs.size() == 2 && docs.get(0).name.equals("Encuentro"), "Documentales: Encuentro (AR) antes que History");
         List<M3u.Channel> mv = Tabs.build(Tabs.MOVIES, all, none, none);
         check(mv.size() == 2 && mv.get(0).name.equals("Cine.ar"), "Películas: Cine.ar (AR) antes que Pluto");
-        check(Tabs.NAMES[Tabs.NEWS].equals("Noticias") && Tabs.ORDER[2] == Tabs.NEWS, "Noticias es la 3ª pestaña");
-        check(Tabs.NAMES[Tabs.FOOTBALL].equals("Fútbol") && Tabs.ORDER[1] == Tabs.FOOTBALL, "Fútbol es la 2ª pestaña");
+        check(Tabs.NAMES[Tabs.NEWS].equals("Noticias") && Tabs.ORDER[3] == Tabs.NEWS, "Noticias es la 4ª pestaña");
+        check(Tabs.NAMES[Tabs.FOOTBALL].equals("Fútbol") && Tabs.ORDER[2] == Tabs.FOOTBALL, "Fútbol es la 3ª pestaña");
+        check(Tabs.ORDER[0] == Tabs.FAVORITES && Tabs.ORDER[1] == Tabs.ARGENTINA, "Favoritos es la 1ª pestaña y Argentina la 2ª");
         check(Tabs.ICONS.length == Tabs.NAMES.length && Tabs.ORDER.length == Tabs.NAMES.length, "cada pestaña con ícono y lugar");
         List<M3u.Channel> sp = new ArrayList<M3u.Channel>();
         String[] yes = {"TyC Sports", "ESPN 2", "TNT Sports (1080p)", "DeporTV", "Fox Sports 3", "Gol TV", "Fútbol Total",
