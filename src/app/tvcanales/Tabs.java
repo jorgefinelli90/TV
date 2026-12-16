@@ -16,13 +16,15 @@ public final class Tabs {
     public static final int ALL = 5;
     public static final int NEWS = 6;
     public static final int FOOTBALL = 7;
+    /** Lo argentino que no entra en la grilla: canales del interior, radios, religiosos, versiones repetidas. */
+    public static final int INTERIOR = 8;
     /** Nombre de cada pestaña, por su número (el número es lo que se guarda: no cambiarlo). */
     public static final String[] NAMES = {"Argentina", "Documentales", "Películas", "Favoritos", "Recientes", "Todo", "Noticias",
-        "Fútbol"};
+        "Fútbol", "Interior y más"};
     /** Ícono de cada pestaña, por su número. */
-    public static final String[] ICONS = {"🇦🇷", "🌍", "🎬", "⭐", "🕘", "📺", "📰", "⚽"};
-    /** Orden en que se muestran. */
-    public static final int[] ORDER = {ARGENTINA, FOOTBALL, NEWS, DOCS, MOVIES, FAVORITES, RECENT, ALL};
+    public static final String[] ICONS = {"🇦🇷", "🌍", "🎬", "⭐", "🕘", "📺", "📰", "⚽", "🧭"};
+    /** Orden en que se muestran ("Interior y más" al final, para que no moleste). */
+    public static final int[] ORDER = {ARGENTINA, FOOTBALL, NEWS, DOCS, MOVIES, FAVORITES, RECENT, ALL, INTERIOR};
 
     private static final String[] DOC_CATS = {"documentary", "science", "history", "nature", "travel", "animals"};
     private static final String[] DOC_WORDS = {"document", "docu", "histor", "natur", "discovery", "animal",
@@ -158,14 +160,12 @@ public final class Tabs {
             return new ArrayList<M3u.Channel>(all);
         }
         if (tab == ARGENTINA) {
-            for (int i = 0; i < all.size(); i++) {
-                if (all.get(i).country.equals("ar")) {
-                    out.add(all.get(i));
-                }
-            }
-            return out;
+            return Grilla.argentina(all); // grilla de cable: arranque y después por categoría, los más vistos primero
         }
-        // Noticias, Documentales y Películas: primero los argentinos, después el resto (cada grupo en su orden)
+        if (tab == INTERIOR) {
+            return Grilla.interior(all);
+        }
+        // Fútbol, Noticias, Documentales y Películas: primero los argentinos (en el orden de la grilla), después el resto
         List<M3u.Channel> rest = new ArrayList<M3u.Channel>();
         for (int i = 0; i < all.size(); i++) {
             M3u.Channel c = all.get(i);
@@ -175,6 +175,7 @@ public final class Tabs {
                 (c.country.equals("ar") ? out : rest).add(c);
             }
         }
+        out = Grilla.sortArgentines(out, all);
         out.addAll(rest);
         return out;
     }
