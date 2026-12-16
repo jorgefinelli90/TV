@@ -131,7 +131,7 @@ No pide cuenta, no tiene publicidad propia y no manda datos a ningún servidor p
 
 - **Mirar:** 🔍 Guía · 📡 Chromecast / TV · ⭐ Favorito · 📅 Programa · ↩️ Anterior · 🖼️ Flotante · ⏰ Apagado.
 - **Canales:** ➕ Fuentes de canales · 🔄 Actualizar lista · ⚙️ Ajustes · 📊 Estado y diagnóstico.
-- **Ajustes:** ocultar canales sin señal · volver a probarlos · al abrir, seguir con el último canal · ventana flotante al salir de la app.
+- **Ajustes:** ocultar canales sin señal · volver a probarlos · al abrir, seguir con el último canal · precargar el canal siguiente (prendido de fábrica) · ventana flotante al salir de la app.
 
 ---
 
@@ -288,7 +288,7 @@ Decisiones de diseño:
 
 - **Sin dependencias:** usa el reproductor del sistema (`MediaPlayer`), Java 8 sin lambdas y nada de Gradle, para que el APK sea mínimo y arranque rápido incluso en sticks viejos.
 - **Todo en segundo plano:** listas, guía, logos y verificaciones corren en hilos propios. La pantalla siempre responde.
-- **Se cuida el consumo:** la precarga y la descarga de la guía se frenan con datos móviles.
+- **Se cuida el consumo:** la precarga y la descarga de la guía se frenan con datos móviles. La precarga también se puede apagar en *Ajustes → Precargar el canal siguiente*, por ejemplo si el Wi-Fi es lento o tiene límite.
 
 ---
 
@@ -296,6 +296,7 @@ Decisiones de diseño:
 
 | Versión | Cambios |
 |---|---|
+| **2.5** | Interruptor **Precargar el canal siguiente** en Ajustes (prendido de fábrica). Apagado, la app no prepara el canal de al lado y el diagnóstico lo muestra |
 | **2.4** | **Mismo estilo en todas las ventanas**: elegir Chromecast/TV, escribir la IP, la programación del canal, el diagnóstico y los filtros de país y categoría ahora se abren como hoja (abajo en el celular, al centro en la TV), con el filtro elegido marcado y el programa en el aire destacado |
 | **2.3** | **Guía argentina nueva** ([epg-argentina](https://github.com/norbeex34/epg-argentina)): suma TN, A24, Canal 26, El Nueve, Net TV, Encuentro y DeporTV; epgshare01 queda de respaldo. Ya no se repiten programas cuando la guía trae varias variantes del mismo canal, y la TV Pública se reconoce aunque venga sin identificador |
 | **2.2** | Botón **Chromecast / TV** en la primera fila del menú |
