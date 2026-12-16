@@ -37,6 +37,7 @@ Abrís la app y empieza a reproducir. Deslizás (o usás ▲ ▼ del control) pa
 - **Guía** con grilla de logos y pestañas: ⭐ Favoritos · 🇦🇷 Argentina · ⚽ Fútbol · 📰 Noticias · 🎙️ Streaming · 🌍 Documentales · 🎬 Películas · 🕘 Recientes · 📺 Todo · 🧭 Interior y más.
 - **Pestaña Argentina como una grilla de cable:** después de El Trece, ESPN Premium y Telefe Buenos Aires vienen unos 45 canales por categoría (aire, noticias, deportes, películas y series, interés general, cultura, infantiles y música), los más vistos primero. Los canales del interior, radios, religiosos y otras versiones del mismo canal no se borran: pasan a **🧭 Interior y más**.
 - En Fútbol, Noticias, Documentales y Películas aparecen **primero los canales argentinos**.
+- **Noticias argentinas en vivo:** TN, C5N, A24, Crónica TV y LN+ siempre están, con el vivo de YouTube de cada canal. C5N, LN+ y Crónica entran solo así; TN y A24 lo tienen de respaldo de su señal de siempre.
 - **🎙️ Streaming:** los canales de streaming argentinos en vivo (Luzu TV, Bondi Live, Olga, La Casa, AZZ, Urbana Play, Vorterix, Gelatina, Blender y Neura), los más vistos primero. Solo aparecen como vivos mientras están transmitiendo.
 - Búsqueda por nombre y filtros por **país** y **categoría**.
 - **Canales repetidos unificados:** si un canal viene de varias listas o en varias calidades, aparece una sola vez y las otras direcciones quedan de respaldo.
@@ -158,7 +159,14 @@ Todo se baja de internet al abrir la app: **no hay canales dentro del APK**. Las
 | [Free-TV](https://github.com/Free-TV/IPTV) | ≈1.800 canales abiertos del mundo | Sí |
 | [iptv-org · completa](https://iptv-org.github.io/iptv/index.m3u) | Todos los idiomas | Sí |
 
-- Se descarta lo que el reproductor del celular no puede abrir: enlaces de **YouTube**, **DASH (.mpd)** y películas a pedido (VOD). La excepción son los canales de la pestaña Streaming (abajo).
+- Se descarta lo que el reproductor del celular no puede abrir: enlaces de **YouTube**, **DASH (.mpd)** y películas a pedido (VOD). Las excepciones son los canales de la pestaña Streaming y los de noticias argentinas (abajo).
+
+### Noticias argentinas por YouTube
+
+TN, C5N, A24, Crónica TV y LN+ transmiten las 24 horas, gratis, en el vivo de su propio canal de YouTube. Las listas los traen solo así (o no los traen), y por eso C5N, LN+ y Crónica no aparecían. Están escritos en `Streaming.java` (`LIVE_NEWS`), con la página `youtube.com/c/canal/live` que usa [Free-TV](https://github.com/Free-TV/IPTV), y se reproducen igual que los de streaming.
+
+- Si el canal ya está en las listas con otra señal (TN y A24), YouTube queda como **última señal de respaldo**: primero se prueba la de siempre.
+- Si no está (C5N, LN+, Crónica), se agrega y la grilla lo pone en su lugar en 🇦🇷 Argentina y 📰 Noticias. Esos no se ocultan como caídos y, si YouTube los bloquea, avisan y ofrecen abrir el vivo en la app de YouTube, en vez de saltar al siguiente.
 
 ### Canales de streaming
 
@@ -180,7 +188,7 @@ El orden sale de los rankings de noviembre de 2026: primero los más vistos en v
 - Las guías se leen en ese orden y la primera que trae un canal gana.
 - Se baja cada 12 horas en segundo plano. Con datos móviles no se vuelve a bajar salvo que sea muy vieja.
 - Los canales se emparejan con la guía por su identificador (primero la variante exacta, como `@SD` o `@South`) y, si no coincide, por el nombre, sin cruzar países. Cada canal toma la programación de una sola entrada de la guía, así no se repiten programas.
-- C5N, LN+ y Crónica no tienen guía porque hoy no están en las listas (solo vienen como enlaces de YouTube, que la app no abre).
+- C5N, LN+ y Crónica se ven por YouTube, pero todavía no tienen guía: ninguna de las dos fuentes trae su programación.
 - Se ve en la ficha del canal (*Ahora · quedan X min / Después*), en la grilla y en **Programación** (tocando la ficha, tecla INFO o menú).
 
 ---
@@ -302,7 +310,7 @@ src/app/tvcanales/
   Sources.java           fuentes extra, unión y unificación de canales repetidos
   Tabs.java              pestañas: Argentina, Fútbol, Noticias, Documentales, Películas…
   Grilla.java            grilla de cable de la pestaña Argentina: qué canales entran y en qué orden
-  Streaming.java         pestaña Streaming: canales, y cómo llegar a su vivo en YouTube o Twitch
+  Streaming.java         pestaña Streaming y noticias por YouTube: canales, y cómo llegar a su vivo en YouTube o Twitch
   Labels.java            nombres de países y categorías en castellano
   StreamProbe.java       verificación de canales (memoria de vivos y caídos)
   RemoteHealth.java      chequeo diario de IPTV4FREE
@@ -335,6 +343,7 @@ Decisiones de diseño:
 
 | Versión | Cambios |
 |---|---|
+| **3.4** | **C5N, LN+ y Crónica TV en vivo** desde el vivo de YouTube de cada canal, en su lugar de la grilla (Argentina y Noticias). TN y A24 suman YouTube como señal de respaldo. Si YouTube los bloquea, avisa y ofrece abrirlos en la app de YouTube |
 | **3.3** | Acomodar a gusto: manteniendo 1 s una pestaña de la guía se arrastra a otro lugar de la barra, y en Favoritos se arrastran los canales para cambiar el orden (o a 🗑 para quitarlos). Con el control: OK sostenido 1 s y las flechas. El orden queda guardado |
 | **3.2** | YouTube: primero la página móvil como iPhone, después las apps de YouTube con versiones de 2026 (TV, web móvil, web, Android) y la sesión de visitante de la página. Si YouTube igual lo bloquea, un toque abre el vivo en la app de YouTube. El aviso ya no queda tapado por el cartel del canal (antes el toque no hacía nada). Diagnóstico dice qué contestó cada paso |
 | **3.1** | Streaming: los canales no se ocultan nunca (marcan "🔴 en vivo" o "fuera del aire ahora"), y si elegís uno que no está transmitiendo te avisa en vez de saltar a otro. YouTube se lee como Safari y, si la página no trae el vivo, se le pide como sus apps (Android VR, iOS, TV); el motivo de cada falla queda en Diagnóstico |

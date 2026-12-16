@@ -238,6 +238,7 @@ public class StreamingTest {
 
     public static void main(String[] args) throws Exception {
         listTests();
+        liveNewsTests();
         tabTests();
         urlTests();
         parseTests();
@@ -291,6 +292,76 @@ public class StreamingTest {
                 "se suman al final: el orden de inicio no cambia");
         check(Streaming.withStreaming(all) == all, "si ya están, no se repiten");
         check(Streaming.withStreaming(Collections.<M3u.Channel>emptyList()).size() == 10, "lista vacía => solo streaming");
+    }
+
+    static M3u.Channel find(List<M3u.Channel> l, String name) {
+        for (M3u.Channel c : l) {
+            if (c.name.equals(name)) {
+                return c;
+            }
+        }
+        return null;
+    }
+
+    static void liveNewsTests() {
+        List<M3u.Channel> news = Streaming.liveNews();
+        check(news.size() == 5, "5 señales de noticias por YouTube: " + news.size());
+        boolean ok = true;
+        for (M3u.Channel c : news) {
+            ok &= Streaming.kindOf(c.url) == Streaming.YOUTUBE && c.url.startsWith("https://www.youtube.com/c/")
+                    && c.country.equals("ar") && c.categories.equals("News") && !Streaming.isStreaming(c)
+                    && Streaming.NEWS_SOURCE.equals(c.source) && Streaming.liveOnly(c) && Tabs.isNews(c);
+        }
+        check(ok, "todas van al vivo de YouTube del canal, argentinas, de noticias y fuera de la pestaña Streaming");
+
+        // Lista como la real: TN y A24 con señal propia, C5N / LN+ / Crónica sin ninguna
+        List<M3u.Channel> base = new ArrayList<M3u.Channel>();
+        base.add(new M3u.Channel("El Trece", "http://x/13.m3u8", "ElTrece.ar@SD", null, "General", "ar"));
+        base.add(new M3u.Channel("TN", "http://x/tn.m3u8", "TN.ar@SD", null, "News", "ar"));
+        List<M3u.Channel> tnAlts = new ArrayList<M3u.Channel>();
+        for (int i = 0; i < 8; i++) {
+            tnAlts.add(new M3u.Channel("A24", "http://x/a24-" + i + ".m3u8", "A24.ar@SD", null, "News", "ar"));
+        }
+        base.add(new M3u.Channel("A24 (1080p)", "http://x/a24.m3u8", "A24.ar@SD", null, "News", "ar", "", "iptv-org", tnAlts));
+        base.add(new M3u.Channel("TN", "http://y/tn-uy.m3u8", "TN.uy", null, "News", "uy")); // otro país: no se toca
+        List<M3u.Channel> all = Streaming.withLiveNews(base);
+        check(all.size() == 7, "se agregan C5N, Crónica y LN+ (no estaban): " + all.size());
+        check(all.get(0) == base.get(0), "el orden de inicio no se toca");
+        M3u.Channel tn = all.get(1);
+        check(tn.url.equals("http://x/tn.m3u8") && tn.alts.size() == 1
+                && tn.alts.get(0).url.equals("https://www.youtube.com/c/todonoticias/live"),
+                "TN: primero su señal de siempre y YouTube de respaldo");
+        check(!Streaming.liveOnly(tn) && Streaming.hasLiveNews(tn), "TN no es solo YouTube (si se cae se pasa al siguiente)");
+        M3u.Channel a24 = all.get(2);
+        check(a24.alts.size() == 8 && a24.alts.get(7).url.endsWith("/A24com/live"),
+                "A24 con 8 respaldos: YouTube reemplaza al último (no pasa del máximo)");
+        check(all.get(3).country.equals("uy") && all.get(3).alts.isEmpty(), "el TN de Uruguay no recibe el YouTube argentino");
+        M3u.Channel c5n = find(all, "C5N");
+        check(c5n != null && Streaming.liveOnly(c5n) && c5n.id.equals("C5N.ar"), "C5N entra, solo por YouTube, con su tvg-id");
+        check(find(all, "Crónica TV") != null && find(all, "LN+") != null, "Crónica y LN+ entran");
+        check(Streaming.withLiveNews(all) == all, "si ya están, no se repiten (misma lista)");
+        check(Streaming.withLiveNews(Sources.unify(all)).size() == all.size(), "después de unificar tampoco se repiten");
+
+        // Pestañas: Noticias con los argentinos en el orden de la grilla, Argentina con su sección
+        List<M3u.Channel> full = Streaming.withStreaming(all);
+        List<M3u.Channel> noticias = Tabs.build(Tabs.NEWS, full, Collections.<String>emptyList(),
+                Collections.<String>emptyList());
+        StringBuilder order = new StringBuilder();
+        for (M3u.Channel c : noticias) {
+            order.append(Sources.nameKey(c.name)).append(',');
+        }
+        check(order.toString().startsWith("tn,c5n,a24,cronica tv,ln+,"),
+                "Noticias: TN, C5N, A24, Crónica, LN+ como la grilla: " + order);
+        List<M3u.Channel> ar = Tabs.build(Tabs.ARGENTINA, full, Collections.<String>emptyList(),
+                Collections.<String>emptyList());
+        check(ar.contains(c5n) && app.tvcanales.Grilla.sectionOf(c5n).equals("Noticias"), "C5N en Argentina, sección Noticias");
+        boolean inStreaming = false;
+        for (M3u.Channel c : Tabs.build(Tabs.STREAMING, full, Collections.<String>emptyList(),
+                Collections.<String>emptyList())) {
+            inStreaming |= !Streaming.isStreaming(c);
+        }
+        check(!inStreaming, "la pestaña Streaming sigue solo con los de streaming");
+        check(!Streaming.liveOnly(new M3u.Channel("X", "http://x/x.m3u8", "", null)), "un canal común no es solo YouTube");
     }
 
     static void tabTests() {

@@ -993,7 +993,8 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
 
     /** La lista completa cambió (carga, actualización, fuentes nuevas): rehace la pestaña sin mover el canal actual. */
     private void setAll(List<M3u.Channel> unified) {
-        allChannels = Streaming.withStreaming(unified); // los canales de streaming van siempre, al final
+        // las señales de noticias por YouTube (C5N, LN+, Crónica…) y los canales de streaming van siempre
+        allChannels = Streaming.withStreaming(Streaming.withLiveNews(unified));
         M3u.Channel keep = channels.isEmpty() ? null : channels.get(Math.min(current, channels.size() - 1));
         int want = prefs.getInt("tab", Tabs.ALL);
         if (want != activeTab && want >= 0 && want < Tabs.NAMES.length) {
@@ -1031,8 +1032,8 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
 
     /** Sin señal: todas sus direcciones fallaron acá, o nunca se probaron acá y el chequeo de IPTV4FREE dice que fallan. */
     private boolean isDead(M3u.Channel c) {
-        if (Streaming.isStreaming(c)) {
-            return false; // los de streaming no se ocultan nunca: que no estén en vivo ahora no quiere decir que no anden
+        if (Streaming.liveOnly(c)) {
+            return false; // streaming y noticias por YouTube no se ocultan nunca: que no estén en vivo ahora no quiere decir que no anden
         }
         java.util.Set<String> remote = remoteDead;
         for (M3u.Channel v : variants(c)) {
@@ -2147,7 +2148,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
                             if (r.alive) {
                                 startPlayer(my, r.playUrl != null ? r.playUrl : v.url);
                             } else {
-                                if (Streaming.isStreaming(c)) {
+                                if (Streaming.liveOnly(c)) {
                                     log("Streaming " + c.name + " (" + v.url + "): " + r.reason);
                                     if (!StreamProbe.NOT_LIVE.equals(r.reason)) {
                                         streamFailReason = r.reason;
@@ -2193,7 +2194,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
         if (my != token) {
             return;
         }
-        if (!Streaming.isStreaming(c)) {
+        if (!Streaming.liveOnly(c)) {
             skipNext(my);
             return;
         }
@@ -2207,7 +2208,9 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
         if (why == null) {
             openInYoutube = null;
             showStatus("📴  " + c.name + " no está en vivo ahora.\n"
-                    + "Los canales de streaming transmiten en horarios fijos.\n" + tapOrOk() + " para volver a mirar.");
+                    + (Streaming.isStreaming(c) ? "Los canales de streaming transmiten en horarios fijos.\n"
+                            : "Su vivo de YouTube está cortado en este momento.\n")
+                    + tapOrOk() + " para volver a mirar.");
         } else {
             log("Streaming " + c.name + " sin abrir: " + why);
             openInYoutube = youtubeLink(c, why);
@@ -2871,7 +2874,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
             reconnects = 0;
             tryVariant(my, ch, from); // otra señal del mismo canal antes de pasar al siguiente
         } else {
-            if (Streaming.isStreaming(ch)) {
+            if (Streaming.liveOnly(ch)) {
                 streamFailReason = "el reproductor no pudo abrir la transmisión";
             }
             noMoreSignals(my, ch);
