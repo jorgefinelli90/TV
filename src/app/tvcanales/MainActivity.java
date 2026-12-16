@@ -155,6 +155,9 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
     private List<M3u.Channel> allChannels = new ArrayList<M3u.Channel>();
     private int activeTab = Tabs.ALL;
     private List<String> favorites = new ArrayList<String>();
+    /** Fila "Favoritos" del inicio de Android TV: lo guardado la vez anterior y lo último que se mandó. */
+    private List<HomeRow.Item> homeRowCache = new ArrayList<HomeRow.Item>();
+    private List<HomeRow.Item> homeRowSent;
     private List<String> recents = new ArrayList<String>();
     private static final int MAX_RECENTS = 40;
     /** Dirección (la principal o una alternativa) del canal actual que se está usando. */
@@ -464,6 +467,9 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
         prefs = getSharedPreferences("tvcanales", MODE_PRIVATE);
         favorites = readKeys("favs");
         recents = readKeys("recent");
+        if (isTv && HomeChannel.supported(this)) {
+            homeRowCache = HomeChannel.cached(this);
+        }
         activeTab = prefs.getInt("tab", Tabs.ALL);
         if (activeTab < 0 || activeTab >= Tabs.NAMES.length) {
             activeTab = Tabs.ALL;
@@ -1028,6 +1034,30 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
             b.append(keys.get(i));
         }
         prefs.edit().putString(name, b.toString()).apply();
+        if ("favs".equals(name)) {
+            syncHomeRow();
+        }
+    }
+
+    /** Deja la fila "Favoritos" del inicio de la tele igual que los favoritos (en segundo plano; solo si cambió algo). */
+    private void syncHomeRow() {
+        if (!isTv || !HomeChannel.supported(this)) {
+            return;
+        }
+        List<M3u.Channel> favs = Tabs.build(Tabs.FAVORITES, allChannels, favorites, recents);
+        Map<String, HomeRow.Item> found = new HashMap<String, HomeRow.Item>();
+        for (int i = 0; i < favs.size(); i++) {
+            M3u.Channel c = favs.get(i);
+            String k = Sources.keyOf(c);
+            found.put(k, new HomeRow.Item(k, c.name, c.logo));
+        }
+        List<HomeRow.Item> want = HomeRow.wanted(favorites, found, homeRowCache);
+        if (HomeRow.same(want, homeRowSent)) {
+            return;
+        }
+        homeRowSent = want;
+        homeRowCache = want;
+        HomeChannel.post(this, want);
     }
 
     private boolean isFavorite(M3u.Channel c) {
@@ -1055,6 +1085,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
     private void setAll(List<M3u.Channel> unified) {
         // las señales de noticias por YouTube (C5N, LN+, Crónica…) y los canales de streaming van siempre
         allChannels = Streaming.withStreaming(Streaming.withLiveNews(unified));
+        syncHomeRow();
         M3u.Channel keep = channels.isEmpty() ? null : channels.get(Math.min(current, channels.size() - 1));
         int want = prefs.getInt("tab", Tabs.ALL);
         if (want != activeTab && want >= 0 && want < Tabs.NAMES.length) {
