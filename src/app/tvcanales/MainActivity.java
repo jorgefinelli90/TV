@@ -4337,7 +4337,10 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
                 info.append(" · ").append(Labels.country(c.country));
             }
             String cats = c.categories.trim();
-            if (cats.length() > 0 && !cats.equalsIgnoreCase("undefined")) {
+            String section = activeTab == Tabs.ARGENTINA ? Grilla.sectionOf(c) : null;
+            if (section != null) { // en la grilla, la sección (Aire, Noticias…) dice más que la categoría de la lista
+                info.append(" · ").append(section);
+            } else if (cats.length() > 0 && !cats.equalsIgnoreCase("undefined")) {
                 info.append(" · ").append(Labels.category(cats.split(";")[0]));
             }
             info.append(" · ").append(v.source.length() > 0 ? v.source : Sources.BASE_LABEL);
