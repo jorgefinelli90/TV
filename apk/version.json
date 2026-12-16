@@ -1,9 +1,8 @@
 {
-  "versionCode": 19,
-  "versionName": "2.8",
+  "versionCode": 20,
+  "versionName": "2.9",
   "novedades": [
-    "Pestaña Argentina ordenada como grilla de cable, los más vistos primero",
-    "Interior, radios y religiosos en la pestaña nueva Interior y más",
-    "Favoritos es la primera pestaña"
+    "Pestaña nueva Streaming con Luzu, Olga, Vorterix, Gelatina y más, en vivo",
+    "Los más vistos primero"
   ]
 }
