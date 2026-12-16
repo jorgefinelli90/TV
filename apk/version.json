@@ -1,9 +1,12 @@
 {
-  "versionCode": 24,
-  "versionName": "3.3",
+  "versionCode": 30,
+  "versionName": "3.9",
   "novedades": [
-    "Mantené 1 segundo una pestaña de la guía y arrastrala para cambiarla de lugar",
-    "En Favoritos, mantené 1 segundo un canal y arrastralo para ordenarlos (o a 🗑 para quitarlo)",
-    "Con el control: OK sostenido 1 segundo y las flechas"
+    "C5N, LN+, Crónica, TN y A24 en Noticias (por su vivo de YouTube)",
+    "Kick como señal de respaldo de Luzu TV",
+    "Avisame cuando empiece: avisos de programas desde Programación",
+    "Exportar e importar favoritos y ajustes, y pasarlos desde el celular a la tele",
+    "Documentales: 22 canales, solo con señal oficial y gratis",
+    "Fila de Favoritos en el inicio de Android TV"
   ]
 }
