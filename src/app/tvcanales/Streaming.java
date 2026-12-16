@@ -149,6 +149,141 @@ public final class Streaming {
         return Collections.unmodifiableList(out);
     }
 
+    // ------------------------------------------------------------------ noticias argentinas por YouTube
+
+    /** Lista de origen de las señales de noticias que se ven por el vivo de YouTube del propio canal. */
+    public static final String NEWS_SOURCE = "YouTube en vivo";
+
+    /**
+     * Canales de noticias argentinos que transmiten las 24 horas, gratis, en el vivo de su propio canal de YouTube. Las
+     * listas M3U los traen solo así (o no los traen), y por eso no aparecían: C5N, LN+ y Crónica no tienen otra señal
+     * pública. Columnas: nombre, tvg-id (el de la grilla, así quedan en su lugar en Argentina y Noticias y les llega la
+     * guía), página del vivo (la de Free-TV, que las mantiene al día) y nombres con que las listas traen el mismo canal.
+     * Orden: el de la grilla (rating de TV paga de IBOPE, noviembre de 2026).
+     */
+    static final String[][] LIVE_NEWS = {
+        {"TN", "TN.ar", "https://www.youtube.com/c/todonoticias/live", "tn|todo noticias|tn todo noticias"},
+        {"C5N", "C5N.ar", "https://www.youtube.com/c/c5n/live", "c5n"},
+        {"A24", "A24.ar", "https://www.youtube.com/c/A24com/live", "a24"},
+        {"Crónica TV", "CronicaTV.ar", "https://www.youtube.com/c/cronicatv/live", "cronica tv|cronica hd|cronica"},
+        {"LN+", "LNPlus.ar", "https://www.youtube.com/c/LaNacionMas/live", "ln+|la nacion +|la nacion plus|ln plus"},
+    };
+
+    /** Las señales de noticias por YouTube, como canales sueltos (cada una sin respaldo). */
+    public static List<M3u.Channel> liveNews() {
+        List<M3u.Channel> out = new ArrayList<M3u.Channel>(LIVE_NEWS.length);
+        for (int i = 0; i < LIVE_NEWS.length; i++) {
+            out.add(newsChannel(LIVE_NEWS[i]));
+        }
+        return out;
+    }
+
+    private static M3u.Channel newsChannel(String[] row) {
+        return new M3u.Channel(row[0], row[2], row[1], null, "News", "ar", "", NEWS_SOURCE, null);
+    }
+
+    /** true si [c] es la señal de YouTube de un canal de noticias (o la tiene como respaldo). */
+    public static boolean hasLiveNews(M3u.Channel c) {
+        if (NEWS_SOURCE.equals(c.source)) {
+            return true;
+        }
+        for (int i = 0; i < c.alts.size(); i++) {
+            if (NEWS_SOURCE.equals(c.alts.get(i).source)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * true si [c] se ve solo por páginas "en vivo" (YouTube, Twitch): los de streaming y los de noticias que no tienen otra
+     * señal (C5N, LN+, Crónica). A esos no se los oculta como caídos ni se salta al siguiente si fallan: se avisa por qué.
+     */
+    public static boolean liveOnly(M3u.Channel c) {
+        if (isStreaming(c)) {
+            return true;
+        }
+        if (!isLivePage(c.url)) {
+            return false;
+        }
+        for (int i = 0; i < c.alts.size(); i++) {
+            if (!isLivePage(c.alts.get(i).url)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** true si [c] es el mismo canal que la fila [row] de LIVE_NEWS (por tvg-id, o por nombre si es argentino). */
+    static boolean sameNews(M3u.Channel c, String[] row) {
+        if (c.id.length() > 0) {
+            String id = c.id.toLowerCase(java.util.Locale.ROOT);
+            int at = id.indexOf('@');
+            if ((at >= 0 ? id.substring(0, at) : id).equals(row[1].toLowerCase(java.util.Locale.ROOT))) {
+                return true;
+            }
+        }
+        if (c.country.length() > 0 && !c.country.equals("ar")) {
+            return false;
+        }
+        String k = Sources.nameKey(c.name);
+        String[] names = row[3].split("\\|");
+        for (int i = 0; i < names.length; i++) {
+            if (names[i].equals(k)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * La lista con las señales de noticias por YouTube: si el canal ya está (con otra señal), YouTube se le suma como
+     * última señal de respaldo, así primero se prueba la que ya andaba; si no está, se agrega al final y la grilla lo pone
+     * en su lugar. Si ya estaban, devuelve la misma lista.
+     */
+    public static List<M3u.Channel> withLiveNews(List<M3u.Channel> all) {
+        List<M3u.Channel> out = null;
+        for (int r = 0; r < LIVE_NEWS.length; r++) {
+            String[] row = LIVE_NEWS[r];
+            List<M3u.Channel> cur = out != null ? out : all;
+            int found = -1;
+            boolean has = false;
+            for (int i = 0; i < cur.size() && !has; i++) {
+                M3u.Channel c = cur.get(i);
+                if (isStreaming(c)) {
+                    continue;
+                }
+                if (c.url.equals(row[2])) {
+                    has = true;
+                }
+                for (int j = 0; j < c.alts.size() && !has; j++) {
+                    has = c.alts.get(j).url.equals(row[2]);
+                }
+                if (!has && found < 0 && sameNews(c, row)) {
+                    found = i;
+                }
+            }
+            if (has) {
+                continue;
+            }
+            if (out == null) {
+                out = new ArrayList<M3u.Channel>(all);
+            }
+            if (found >= 0) {
+                M3u.Channel c = out.get(found);
+                List<M3u.Channel> alts = new ArrayList<M3u.Channel>(c.alts);
+                if (alts.size() >= Sources.MAX_ALTS) {
+                    alts.remove(alts.size() - 1); // la de YouTube anda siempre: vale más que la última de la lista
+                }
+                alts.add(newsChannel(row));
+                out.set(found, c.withAlts(alts));
+            } else {
+                out.add(newsChannel(row));
+            }
+        }
+        return out == null ? all : Collections.unmodifiableList(out);
+    }
+
     // ------------------------------------------------------------------ páginas "en vivo"
 
     /** YOUTUBE, TWITCH o NONE según la dirección: una página que hay que convertir antes de reproducir. */
