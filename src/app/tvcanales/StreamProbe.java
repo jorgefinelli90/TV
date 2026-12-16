@@ -77,6 +77,8 @@ public final class StreamProbe {
     /** Si el chequeo HTTP dio bien pero el reproductor no pudo: puede ser el equipo y no el canal, se reintenta pronto. */
     static final long PLAYER_DEAD_TTL = 30L * 60 * 1000;
     static final long OFFLINE_TTL = 20L * 1000;
+    /** Canal de streaming que no está en vivo: puede arrancar en cualquier momento, así que se vuelve a mirar pronto. */
+    static final long LIVE_PAGE_DEAD_TTL = 10L * 60 * 1000;
 
     // ------------------------------------------------------------------ estado
 
@@ -189,7 +191,8 @@ public final class StreamProbe {
 
     /** El reproductor no pudo con este canal aunque el chequeo HTTP dio bien (códec, DRM, bloqueo...). */
     public void markDead(String url) {
-        cache.put(url, new Entry(false, null, System.currentTimeMillis() + PLAYER_DEAD_TTL));
+        long ttl = Streaming.isLivePage(url) ? Math.min(PLAYER_DEAD_TTL, LIVE_PAGE_DEAD_TTL) : PLAYER_DEAD_TTL;
+        cache.put(url, new Entry(false, null, System.currentTimeMillis() + ttl));
         maybeSave();
     }
 
@@ -289,6 +292,9 @@ public final class StreamProbe {
             } else {
                 ttl = ctx.softFail ? SOFT_DEAD_TTL : DEAD_TTL;
             }
+            if (Streaming.isLivePage(url)) {
+                ttl = Math.min(ttl, LIVE_PAGE_DEAD_TTL);
+            }
         }
         cache.put(url, new Entry(r.alive, r.playUrl, System.currentTimeMillis() + ttl));
         maybeSave();
@@ -298,6 +304,15 @@ public final class StreamProbe {
     // ------------------------------------------------------------------ lógica del chequeo
 
     private Result doProbe(String url, Map<String, String> headers, long deadline, Ctx ctx) throws IOException {
+        if (Streaming.isLivePage(url)) {
+            // Página "en vivo" de un canal de streaming: primero se averigua la lista HLS de la transmisión de hoy
+            String hls = resolveLive(url, deadline, ctx);
+            if (hls == null) {
+                return dead("no está en vivo");
+            }
+            url = hls;
+            headers = new HashMap<String, String>();
+        }
         Fetched f = fetch(url, headers, false, deadline, ctx);
         if (f.code != 200) {
             return dead("HTTP " + f.code);
@@ -495,6 +510,138 @@ public final class StreamProbe {
         }
     }
 
+    // ------------------------------------------------------------------ canales de streaming
+
+    /** Lista HLS de la transmisión en vivo de una página de YouTube o Twitch; null si no está en vivo. */
+    private String resolveLive(String url, long deadline, Ctx ctx) throws IOException {
+        int kind = Streaming.kindOf(url);
+        if (kind == Streaming.TWITCH) {
+            String login = Streaming.twitchLogin(url);
+            Map<String, String> h = new HashMap<String, String>();
+            Streaming.twitchHeaders(h);
+            Fetched f = post(Streaming.twitchGql, h, Streaming.twitchTokenRequest(login), deadline, ctx);
+            if (f.code != 200) {
+                return null;
+            }
+            String[] tok = Streaming.twitchToken(f.text());
+            return tok == null ? null : Streaming.twitchHls(login, tok[0], tok[1]);
+        }
+        Map<String, String> h = new HashMap<String, String>();
+        Streaming.youtubeHeaders(h);
+        return youtubePage(url, h, deadline, ctx);
+    }
+
+    /**
+     * Lee la página de YouTube de a poco y corta apenas aparece la lista HLS (o apenas se ve que no hay vivo), para no
+     * bajar el megabyte entero.
+     */
+    private String youtubePage(String url, Map<String, String> headers, long deadline, Ctx ctx) throws IOException {
+        String current = url;
+        for (int hop = 0; hop <= MAX_REDIRECTS; hop++) {
+            long remaining = deadline - System.currentTimeMillis();
+            if (remaining <= 250) {
+                throw new SocketTimeoutException("se acabó el tiempo del chequeo");
+            }
+            HttpURLConnection c = (HttpURLConnection) new URL(current).openConnection();
+            try {
+                c.setInstanceFollowRedirects(false);
+                c.setConnectTimeout((int) Math.min(CONNECT_MS, remaining));
+                c.setReadTimeout((int) Math.min(READ_MS, remaining));
+                c.setRequestProperty("Accept-Encoding", "identity");
+                for (Map.Entry<String, String> e : headers.entrySet()) {
+                    c.setRequestProperty(e.getKey(), e.getValue());
+                }
+                int code = c.getResponseCode();
+                ctx.gotResponse = true;
+                if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                    String loc = c.getHeaderField("Location");
+                    if (loc == null || loc.length() == 0) {
+                        return null;
+                    }
+                    current = resolve(current, loc);
+                    continue;
+                }
+                if (code != 200) {
+                    return null;
+                }
+                return scanPage(new InputStreamReader(c.getInputStream(), "UTF-8"), deadline);
+            } finally {
+                c.disconnect();
+            }
+        }
+        throw new IOException("demasiadas redirecciones");
+    }
+
+    /** Busca la lista HLS en el texto que va llegando; null si la página terminó (o se pasó del tope) sin ella. */
+    static String scanPage(java.io.Reader in, long deadline) throws IOException {
+        StringBuilder page = new StringBuilder(64 * 1024);
+        char[] buf = new char[8192];
+        int from = 0;
+        while (page.length() < Streaming.MAX_PAGE_BYTES) {
+            if (System.currentTimeMillis() > deadline) {
+                throw new SocketTimeoutException("se acabó el tiempo del chequeo");
+            }
+            int n = in.read(buf);
+            if (n < 0) {
+                break;
+            }
+            page.append(buf, 0, n);
+            // solo se revisa lo nuevo (con un margen por si la clave quedó cortada entre dos pedazos)
+            CharSequence tail = page.subSequence(Math.max(0, from - 8192), page.length());
+            String hls = Streaming.youtubeHls(tail);
+            if (hls != null) {
+                return hls;
+            }
+            if (Streaming.youtubeOffline(tail)) {
+                return null;
+            }
+            from = page.length();
+        }
+        return null;
+    }
+
+    private Fetched post(String url, Map<String, String> headers, String body, long deadline, Ctx ctx)
+            throws IOException {
+        long remaining = deadline - System.currentTimeMillis();
+        if (remaining <= 250) {
+            throw new SocketTimeoutException("se acabó el tiempo del chequeo");
+        }
+        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        try {
+            c.setConnectTimeout((int) Math.min(CONNECT_MS, remaining));
+            c.setReadTimeout((int) Math.min(READ_MS, remaining));
+            c.setRequestMethod("POST");
+            c.setDoOutput(true);
+            c.setRequestProperty("Accept-Encoding", "identity");
+            for (Map.Entry<String, String> e : headers.entrySet()) {
+                c.setRequestProperty(e.getKey(), e.getValue());
+            }
+            byte[] data = body.getBytes("UTF-8");
+            c.setFixedLengthStreamingMode(data.length);
+            java.io.OutputStream os = c.getOutputStream();
+            try {
+                os.write(data);
+            } finally {
+                os.close();
+            }
+            int code = c.getResponseCode();
+            ctx.gotResponse = true;
+            if (code >= 400) {
+                return new Fetched(code, url, new byte[0]);
+            }
+            InputStream in = c.getInputStream();
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[4096];
+            int n;
+            while ((n = in.read(buf)) >= 0 && out.size() < 64 * 1024) {
+                out.write(buf, 0, n);
+            }
+            return new Fetched(code, url, out.toByteArray());
+        } finally {
+            c.disconnect();
+        }
+    }
+
     // ------------------------------------------------------------------ HTTP
 
     private Fetched fetch(String url, Map<String, String> headers, boolean rangeOnly,
@@ -618,6 +765,9 @@ public final class StreamProbe {
         if (e.expires <= System.currentTimeMillis()) {
             cache.remove(url);
             return null;
+        }
+        if (e.alive && e.playUrl == null && Streaming.isLivePage(url)) {
+            return null; // sin la lista HLS resuelta no hay qué reproducir: hay que volver a averiguarla
         }
         return e;
     }

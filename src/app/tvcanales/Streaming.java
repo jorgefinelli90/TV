@@ -1,0 +1,324 @@
+package app.tvcanales;
+
+import java.io.UnsupportedEncodingException;
+import java.net.URLEncoder;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+
+/**
+ * Canales de streaming argentinos (Luzu, Olga, Vorterix…). No vienen en ninguna lista M3U: transmiten por YouTube y
+ * algunos también por Twitch, con un video nuevo cada día. Por eso cada canal se guarda como la página "en vivo" del canal
+ * (youtube.com/@canal/live, twitch.tv/canal), que siempre apunta a la transmisión de hoy, y StreamProbe la convierte en
+ * una lista HLS común en el momento de reproducir.
+ *
+ * Sin dependencias de Android, para probarlo en la JVM.
+ */
+public final class Streaming {
+
+    /** Lista de origen ("source") de estos canales: así se los reconoce en las pestañas. */
+    public static final String SOURCE = "Streaming";
+    public static final String CATEGORY = "Streaming";
+
+    /**
+     * Los canales, de más a menos visto en vivo. Orden:
+     * 1. Data Trip Streaming, noviembre de 2026 (espectadores simultáneos promedio en los vivos de YouTube, publicado por
+     *    TotalMedios el 4/12/2026): Luzu TV 87.201, Bondi Live 26.396, Olga 23.649, La Casa (4.° de streaming, sin cifra),
+     *    AZZ 16.283 (deportes), Urbana Play 13.223 (radios), Vorterix 8.712.
+     * 2. Sin cifra de vivo publicada, por vistas en YouTube de noviembre de 2026 (YouTube Rating): Gelatina 26,7 M,
+     *    Blender 23,0 M, Neura 2,6 M.
+     * Columnas: nombre, usuario de YouTube (sin @), usuario de Twitch (vacío si no transmite ahí).
+     * Twitch solo para los que hoy transmiten ahí (Olga y Vorterix: activos en diciembre de 2026 según Streams Charts).
+     * Luzu dejó Twitch en octubre de 2025.
+     */
+    static final String[][] CHANNELS = {
+        {"Luzu TV", "luzutv", ""},
+        {"Bondi Live", "Bondi_liveok", ""},
+        {"Olga", "olgaenvivo_", "olgaenvivo"},
+        {"La Casa Streaming", "somoslacasa", ""},
+        {"AZZ", "somosazz", ""},
+        {"Urbana Play", "UrbanaPlayFM", ""},
+        {"Vorterix", "VorterixOficial", "vorterixok"},
+        {"Gelatina", "SomosGelatina", ""},
+        {"Blender", "estoesblender", ""},
+        {"Neura", "NeuraMedia", ""},
+    };
+
+    // Direcciones de los servicios (se pueden cambiar en las pruebas para usar un servidor simulado).
+    static String twitchGql = "https://gql.twitch.tv/gql";
+    static String twitchUsher = "https://usher.ttvnw.net/api/channel/hls/";
+    /** En las pruebas: un host simulado que se trata como si fuera youtube.com. */
+    static String testYoutubeHost = null;
+
+    /** Client-ID público del reproductor web de Twitch (el mismo que usan streamlink y otros reproductores). */
+    static final String TWITCH_CLIENT_ID = "kimne78kx3ncx6brgo4mv6wki5h1ko";
+    /** Navegador de escritorio: con otro, YouTube manda la versión móvil o una página sin el reproductor. */
+    static final String BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+            + "Chrome/131.0.0.0 Safari/537.36";
+    /** Hasta dónde se lee la página de YouTube buscando el video (suele estar en los primeros cientos de KB). */
+    static final int MAX_PAGE_BYTES = 3 * 1024 * 1024;
+
+    public static final int NONE = 0;
+    public static final int YOUTUBE = 1;
+    public static final int TWITCH = 2;
+
+    private static final String HLS_KEY = "\"hlsManifestUrl\":\"";
+    private static final Random RANDOM = new Random();
+
+    private Streaming() {
+    }
+
+    // ------------------------------------------------------------------ canales
+
+    public static String youtubeLive(String handle) {
+        return "https://www.youtube.com/@" + handle + "/live";
+    }
+
+    public static String twitchPage(String login) {
+        return "https://www.twitch.tv/" + login;
+    }
+
+    /** Los canales de streaming, en orden: YouTube como señal principal y Twitch (si hay) como respaldo. */
+    public static List<M3u.Channel> channels() {
+        List<M3u.Channel> out = new ArrayList<M3u.Channel>(CHANNELS.length);
+        for (int i = 0; i < CHANNELS.length; i++) {
+            String[] row = CHANNELS[i];
+            List<M3u.Channel> alts = new ArrayList<M3u.Channel>(1);
+            if (row[2].length() > 0) {
+                alts.add(channel(row[0], twitchPage(row[2]), row[1], null));
+            }
+            out.add(channel(row[0], youtubeLive(row[1]), row[1], alts));
+        }
+        return out;
+    }
+
+    private static M3u.Channel channel(String name, String url, String handle, List<M3u.Channel> alts) {
+        // tvg-id propio (no choca con ninguno de iptv-org): sirve para favoritos y recientes
+        return new M3u.Channel(name, url, "Streaming." + handle.toLowerCase() + ".ar", null, CATEGORY, "ar", "", SOURCE,
+                alts);
+    }
+
+    /** true si es uno de los canales de streaming (o una de sus señales). */
+    public static boolean isStreaming(M3u.Channel c) {
+        return SOURCE.equals(c.source);
+    }
+
+    /** La lista completa con los canales de streaming al final (si ya estaban, la misma lista). */
+    public static List<M3u.Channel> withStreaming(List<M3u.Channel> all) {
+        for (int i = all.size() - 1; i >= 0; i--) {
+            if (isStreaming(all.get(i))) {
+                return all;
+            }
+        }
+        List<M3u.Channel> out = new ArrayList<M3u.Channel>(all.size() + CHANNELS.length);
+        out.addAll(all);
+        out.addAll(channels());
+        return Collections.unmodifiableList(out);
+    }
+
+    // ------------------------------------------------------------------ páginas "en vivo"
+
+    /** YOUTUBE, TWITCH o NONE según la dirección: una página que hay que convertir antes de reproducir. */
+    public static int kindOf(String url) {
+        String host = host(url);
+        if (host == null) {
+            return NONE;
+        }
+        String path = path(url);
+        boolean yt = host.equals("youtube.com") || host.endsWith(".youtube.com")
+                || testYoutubeHost != null && host.equals(testYoutubeHost);
+        if (yt && (path.endsWith("/live") || path.startsWith("/watch"))) {
+            return YOUTUBE;
+        }
+        if ((host.equals("twitch.tv") || host.endsWith(".twitch.tv")) && twitchLogin(url) != null) {
+            return TWITCH;
+        }
+        return NONE;
+    }
+
+    public static boolean isLivePage(String url) {
+        return kindOf(url) != NONE;
+    }
+
+    /** "https://www.twitch.tv/olgaenvivo" => "olgaenvivo"; null si no es la página de un canal. */
+    public static String twitchLogin(String url) {
+        String p = path(url);
+        if (p == null || p.length() < 2) {
+            return null;
+        }
+        String login = p.substring(1);
+        if (login.endsWith("/")) {
+            login = login.substring(0, login.length() - 1);
+        }
+        if (login.length() == 0 || login.length() > 25) {
+            return null;
+        }
+        for (int i = 0; i < login.length(); i++) {
+            char ch = login.charAt(i);
+            if (!(ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' || ch >= '0' && ch <= '9' || ch == '_')) {
+                return null;
+            }
+        }
+        return login.toLowerCase();
+    }
+
+    private static String host(String url) {
+        int s = url.indexOf("://");
+        if (s < 0) {
+            return null;
+        }
+        int e = s + 3;
+        while (e < url.length() && "/?#".indexOf(url.charAt(e)) < 0) {
+            e++;
+        }
+        String h = url.substring(s + 3, e).toLowerCase();
+        int at = h.lastIndexOf('@');
+        if (at >= 0) {
+            h = h.substring(at + 1);
+        }
+        int colon = h.indexOf(':');
+        if (colon >= 0 && (testYoutubeHost == null || !h.equals(testYoutubeHost))) {
+            h = h.substring(0, colon);
+        }
+        return h;
+    }
+
+    private static String path(String url) {
+        int s = url.indexOf("://");
+        if (s < 0) {
+            return null;
+        }
+        int e = s + 3;
+        while (e < url.length() && "/?#".indexOf(url.charAt(e)) < 0) {
+            e++;
+        }
+        int q = e;
+        while (q < url.length() && "?#".indexOf(url.charAt(q)) < 0) {
+            q++;
+        }
+        return url.substring(e, q);
+    }
+
+    // ------------------------------------------------------------------ YouTube
+
+    /** Cabeceras para pedir la página de YouTube. */
+    public static void youtubeHeaders(Map<String, String> h) {
+        h.put("User-Agent", BROWSER_UA);
+        h.put("Accept", "text/html,application/xhtml+xml");
+        h.put("Accept-Language", "es-AR,es;q=0.9");
+        // Sin el aviso de cookies (en Argentina no aparece, pero en algunas redes sí)
+        h.put("Cookie", "SOCS=CAI; CONSENT=YES+");
+    }
+
+    /**
+     * Busca en un pedazo de la página de YouTube la lista HLS de la transmisión en vivo. Devuelve null si todavía no
+     * apareció (o si el canal no está en vivo: un video común o uno programado no la tienen).
+     */
+    public static String youtubeHls(CharSequence page) {
+        String s = page.toString();
+        int i = s.indexOf(HLS_KEY);
+        if (i < 0) {
+            return null;
+        }
+        int start = i + HLS_KEY.length();
+        int end = s.indexOf('"', start);
+        if (end < 0) {
+            return null; // cortado: hay que leer un poco más
+        }
+        String u = unescapeJson(s.substring(start, end));
+        return u.startsWith("https://") || u.startsWith("http://") ? u : null;
+    }
+
+    /** true si en la página ya se ve que no hay nada en vivo (así no se sigue leyendo de más). */
+    public static boolean youtubeOffline(CharSequence page) {
+        // Solo el estado del video principal: otras marcas (como "isUpcoming") pueden ser de videos sugeridos
+        return page.toString().indexOf("\"status\":\"LIVE_STREAM_OFFLINE\"") >= 0;
+    }
+
+    static String unescapeJson(String s) {
+        if (s.indexOf('\\') < 0) {
+            return s;
+        }
+        StringBuilder b = new StringBuilder(s.length());
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c == '\\' && i + 1 < s.length()) {
+                char n = s.charAt(i + 1);
+                if (n == 'u' && i + 5 < s.length()) {
+                    try {
+                        b.append((char) Integer.parseInt(s.substring(i + 2, i + 6), 16));
+                        i += 5;
+                        continue;
+                    } catch (NumberFormatException ignored) {
+                        // se deja tal cual
+                    }
+                } else if (n == '/' || n == '\\' || n == '"') {
+                    b.append(n);
+                    i++;
+                    continue;
+                }
+            }
+            b.append(c);
+        }
+        return b.toString();
+    }
+
+    // ------------------------------------------------------------------ Twitch
+
+    /** Cuerpo del pedido del permiso de reproducción (el mismo que hace el reproductor web de Twitch). */
+    public static String twitchTokenRequest(String login) {
+        String query = "query PlaybackAccessToken_Template($login: String!, $isLive: Boolean!, $vodID: ID!, "
+                + "$isVod: Boolean!, $playerType: String!) { streamPlaybackAccessToken(channelName: $login, params: "
+                + "{platform: \"web\", playerBackend: \"mediaplayer\", playerType: $playerType}) @include(if: $isLive) "
+                + "{ value signature __typename } videoPlaybackAccessToken(id: $vodID, params: {platform: \"web\", "
+                + "playerBackend: \"mediaplayer\", playerType: $playerType}) @include(if: $isVod) "
+                + "{ value signature __typename }}";
+        return "{\"operationName\":\"PlaybackAccessToken_Template\",\"query\":" + MiniJson.quote(query)
+                + ",\"variables\":{\"isLive\":true,\"login\":" + MiniJson.quote(login)
+                + ",\"isVod\":false,\"vodID\":\"\",\"playerType\":\"site\"}}";
+    }
+
+    /** Cabeceras del pedido a Twitch. */
+    public static void twitchHeaders(Map<String, String> h) {
+        h.put("Client-ID", TWITCH_CLIENT_ID);
+        h.put("Content-Type", "text/plain;charset=UTF-8");
+        h.put("User-Agent", BROWSER_UA);
+    }
+
+    /** {value, signature} de la respuesta de Twitch; null si el canal no existe o la respuesta no sirve. */
+    public static String[] twitchToken(String json) {
+        try {
+            Map<String, Object> root = MiniJson.asMap(MiniJson.parse(json));
+            Map<String, Object> data = root == null ? null : MiniJson.asMap(root.get("data"));
+            Map<String, Object> tok = data == null ? null : MiniJson.asMap(data.get("streamPlaybackAccessToken"));
+            if (tok == null) {
+                return null;
+            }
+            String value = MiniJson.str(tok.get("value"));
+            String sig = MiniJson.str(tok.get("signature"));
+            if (value == null || sig == null || value.length() == 0 || sig.length() == 0) {
+                return null;
+            }
+            return new String[] {value, sig};
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    /** La lista HLS del canal de Twitch (si no está en vivo, Twitch contesta 404). */
+    public static String twitchHls(String login, String value, String sig) {
+        return twitchUsher + login + ".m3u8?allow_source=true&allow_audio_only=false&fast_bread=true"
+                + "&player_backend=mediaplayer&playlist_include_framerate=true&supported_codecs=avc1"
+                + "&p=" + RANDOM.nextInt(9000000) + "&sig=" + enc(sig) + "&token=" + enc(value);
+    }
+
+    private static String enc(String s) {
+        try {
+            return URLEncoder.encode(s, "UTF-8");
+        } catch (UnsupportedEncodingException e) {
+            return s;
+        }
+    }
+}
