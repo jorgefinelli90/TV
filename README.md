@@ -47,6 +47,7 @@ Abrís la app y empieza a reproducir. Deslizás (o usás ▲ ▼ del control) pa
 **Comodidades**
 - ⭐ Favoritos (mantener apretado un canal en la guía) y 🕘 Recientes (los últimos 40).
 - 📺 **Favoritos en el inicio de la tele** (Android TV 8 o más nuevo): una fila *Favoritos* de TV Canales con tus canales, en tu orden (hasta 20). Tocás uno y la app abre directo en ese canal. Se actualiza sola cuando agregás, quitás o reordenás favoritos. En algunos Google TV la fila puede no aparecer o hay que activarla en *Personalizar canales* del inicio.
+- ⏸️ **Pausar y volver atrás en vivo:** tocá la pantalla y usá la barra de abajo (⏪ 30 s · ⏸ · 30 s ⏩ · 🔴 Vivo), o las teclas ⏯ ⏪ ⏩ del control. Con Wi-Fi la app va guardando hasta **30 minutos** del canal que mirás desde que arranca; con datos móviles empieza a guardar recién cuando ponés pausa (para no gastar el doble). Lo guardado se borra al cambiar de canal o salir de la app. Anda con los canales HLS (casi todos); si uno no se puede, la app lo dice.
 - ↩️ **Volver al canal anterior:** doble toque en el celular o tecla *LAST* del control.
 - **Números del control remoto** para ir directo a un canal de la pestaña.
 - ⏰ **Temporizador de apagado:** 15 min a 2 h; avisa un minuto antes.
@@ -124,6 +125,7 @@ No pide cuenta, no tiene publicidad propia y no manda datos a ningún servidor p
 | 🔍 (arriba a la derecha) | Guía: pestañas, búsqueda y filtros |
 | ☰ (arriba a la izquierda) | Menú |
 | Teclas de volumen | Volumen (del celular o de la TV si estás transmitiendo) |
+| Tocar la pantalla → barra de abajo | ⏪ 30 s · ⏸ pausa · 30 s ⏩ · 🔴 Vivo (pausar y volver atrás en vivo) |
 | En la guía, mantener apretado un canal | Agregarlo o quitarlo de favoritos |
 | **Mantener 1 s una pestaña** y arrastrar | Cambiarla de lugar en la barra (queda guardado) |
 | En ⭐ Favoritos, **mantener 1 s un canal** y arrastrar | Cambiar el orden de los favoritos; soltarlo en 🗑 arriba lo quita |
@@ -144,6 +146,7 @@ No pide cuenta, no tiene publicidad propia y no manda datos a ningún servidor p
 | INFO | Programación del canal |
 | GUIDE / SEARCH | Guía de canales |
 | LAST | Canal anterior |
+| ⏯ / ⏪ / ⏩ (teclas multimedia) | Pausar y seguir, volver 30 s, adelantar 30 s; en pausa, OK sigue. También desde el menú (OK) |
 | En la guía, **OK sostenido 1 s** sobre una pestaña o un favorito | Moverlo con ◀ ▶ (y ▲ ▼ en favoritos); OK para dejarlo |
 
 ### El menú
@@ -335,6 +338,7 @@ src/app/tvcanales/
   Streaming.java         pestaña Streaming y noticias por YouTube: canales, y cómo llegar a su vivo en YouTube, Twitch o Kick
   Labels.java            nombres de países y categorías en castellano
   StreamProbe.java       verificación de canales (memoria de vivos y caídos)
+  Timeshift.java         pausar y volver atrás: guarda los segmentos del vivo y se los sirve al reproductor con retraso
   RemoteHealth.java      chequeo diario de IPTV4FREE
   Epg.java               lector XMLTV propio, liviano y en una sola pasada
   LogoLoader.java        logos con caché en memoria y en disco
@@ -371,6 +375,7 @@ Decisiones de diseño:
 
 | Versión | Cambios |
 |---|---|
+| **4.1** | Pausar y volver atrás en vivo: la app guarda hasta 30 minutos del canal que estás mirando (en Wi-Fi de entrada; con datos, desde que ponés pausa) y te deja pausar, volver y adelantar de a 30 segundos y volver al vivo. Se borra al cambiar de canal. Solo canales HLS (la mayoría) |
 | **4.0** | **Menú de la tele más rápido y simple:** OK abre el menú de un toque, aparece sin animación, en dos columnas de una línea y con el foco bien marcado. La guía abre más rápido (los nombres de los canales se preparan una sola vez) y no se redibuja si no cambió nada. **Teclas de colores:** 🔴 ocultar canal (con lista en Ajustes para que vuelva), 🟢 favorito, 🟡 canal anterior, 🔵 guía. En el celular no cambia nada |
 | **3.9** | **Favoritos en el inicio de Android TV:** una fila con tus favoritos en el inicio de la tele (Android 8+); tocás uno y abre directo en ese canal. Nuevo permiso `WRITE_EPG_DATA`, solo para escribir esa fila |
 | **3.8** | **Documentales con los 22 canales:** después de los argentinos van, en orden, los de la lista que tienen señal gratis y oficial (hoy HGTV, Food Network y National Geographic). Las copias pagas sin permiso no se destacan |

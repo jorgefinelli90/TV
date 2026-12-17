@@ -279,6 +279,9 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
         @Override
         public void run() {
             osdCard.setVisibility(View.GONE);
+            if (tsBar != null && !tsPaused) {
+                tsBar.setVisibility(View.GONE);
+            }
         }
     };
 
@@ -656,6 +659,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
                 Gravity.TOP | Gravity.LEFT);
         osdLp.setMargins(dp(isTv ? 40 : 62), dp(isTv ? 30 : 24), dp(64), 0);
         root.addView(osdCard, osdLp);
+        buildTimeshiftBar();
 
         status = new TextView(this);
         status.setTextColor(Color.WHITE);
@@ -777,6 +781,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
         if (!pipRequested && !inPip) { // en la ventana flotante el video tiene que seguir
             releasePlayer();
             started = false;
+            stopTimeshift();
         }
         new Thread(new Runnable() {
             @Override
@@ -875,7 +880,8 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
     public boolean dispatchTouchEvent(MotionEvent ev) {
         if (!searchOpen && !inPip) {
             if (ev.getActionMasked() == MotionEvent.ACTION_DOWN) {
-                gestureAllowed = !touchesIcon(searchIcon, ev) && !touchesIcon(menuIcon, ev) && !touchesIcon(osdCard, ev);
+                gestureAllowed = !touchesIcon(searchIcon, ev) && !touchesIcon(menuIcon, ev) && !touchesIcon(osdCard, ev)
+                        && !touchesIcon(tsBar, ev); // la barra de pausa: sus toques no cambian de canal
             }
             if (gestureAllowed) {
                 gestures.onTouchEvent(ev);
@@ -942,6 +948,29 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
                     }
                     return true;
 
+                case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
+                case KeyEvent.KEYCODE_MEDIA_PAUSE:
+                case KeyEvent.KEYCODE_MEDIA_PLAY:
+                    if (firstPress) {
+                        int k = e.getKeyCode();
+                        if (k == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE || (k == KeyEvent.KEYCODE_MEDIA_PAUSE) != tsPaused) {
+                            tsTogglePause();
+                        }
+                    }
+                    return true;
+
+                case KeyEvent.KEYCODE_MEDIA_REWIND:
+                    if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() % 4 == 0) {
+                        tsJump(-30);
+                    }
+                    return true;
+
+                case KeyEvent.KEYCODE_MEDIA_FAST_FORWARD:
+                    if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() % 4 == 0) {
+                        tsJump(30);
+                    }
+                    return true;
+
                 case KeyEvent.KEYCODE_INFO:
                     if (firstPress) {
                         showSchedule();
@@ -987,6 +1016,8 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
                     if (firstPress) {
                         if (statusRetry) {
                             retry();
+                        } else if (tsPaused) {
+                            tsTogglePause(); // en pausa, OK sigue mirando
                         } else if (isTv) {
                             openMenu(); // en la tele, OK abre el menú de una (antes había que apretarlo dos veces)
                         } else {
@@ -1672,7 +1703,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
         c.setConnectTimeout(10000);
         c.setReadTimeout(20000);
         c.setUseCaches(false);
-        c.setRequestProperty("User-Agent", "TVCanales/3.3");
+        c.setRequestProperty("User-Agent", "TVCanales/4.1");
         if (accept != null) {
             c.setRequestProperty("Accept", accept);
         }
@@ -2261,6 +2292,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
         current = ((index % n) + n) % n;
         final int my = ++token;
         openInYoutube = null;
+        stopTimeshift();
         cancelTimers();
         stopPlayback();
         rendered = false;
@@ -2877,6 +2909,16 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
                     return true;
                 }
                 if (what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) {
+                    if (tsSwitching) {
+                        tsSwitching = false;
+                        handler.removeCallbacks(prepareTimeoutTask);
+                        handler.removeCallbacks(renderTimeoutTask);
+                        setLoading(false);
+                        if (tsDelayed) {
+                            tsRenderedAt = SystemClock.uptimeMillis();
+                        }
+                        tsUpdateBar();
+                    }
                     onRendered();
                 } else if (what == MediaPlayer.MEDIA_INFO_BUFFERING_START) {
                     bufferStartPos = playbackPosition();
@@ -3002,6 +3044,9 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
             }
         }
         schedulePreload();
+        if (!metered()) {
+            startTimeshiftIfPossible(); // en wifi se va guardando de entrada (con datos, recién al pausar)
+        }
         String hint = null;
         if (!hintShown && !isTv) {
             hintShown = true;
@@ -3012,6 +3057,20 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
 
     /** El reproductor falló o se cortó: reintenta con cuidado y, si no hay caso, salta al siguiente. */
     private void onPlayerFailure() {
+        if (tsDelayed) {
+            cancelTimers();
+            log("Volver atrás falló en " + (channels.isEmpty() ? "?" : channels.get(current).name) + ": " + lastPlayerError);
+            String live = tsLiveUrl;
+            stopTimeshift();
+            toast("No pude seguir mirando atrás: vuelvo al vivo");
+            if (live != null) {
+                tsSwitching = true;
+                setLoading(true);
+                startPlayer(token, live);
+                return;
+            }
+        }
+        tsSwitching = false;
         cancelTimers();
         if (channels.isEmpty()) {
             return;
@@ -3322,6 +3381,334 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
             panel.addView(keys);
         }
         return panel;
+    }
+
+    // ------------------------------------------------------------------ pausar y volver atrás en vivo
+
+    /** Lo grabado del canal actual (null: nada). */
+    private Timeshift ts;
+    /** La señal original, para volver al vivo. */
+    private String tsLiveUrl;
+    /** Mirando atrás (por el servidor del propio equipo). */
+    private boolean tsDelayed;
+    private boolean tsPaused;
+    /** Segundo de la grabación donde se pausó (NaN: se pausó antes de tener nada grabado). */
+    private double tsPausedAt;
+    /** Cuándo empezó a verse la sesión con retraso (0: todavía no). */
+    private long tsRenderedAt;
+    /** Segundo de la grabación donde arranca la sesión con retraso. */
+    private double tsSessionStart;
+    /** Cambiando entre vivo y atrás: el "cargando" se saca con la primera imagen. */
+    private boolean tsSwitching;
+    private int tsPendingJump;
+    private LinearLayout tsBar;
+    private TextView tsPlayBtn;
+    private TextView tsLabel;
+    private TextView tsLiveBtn;
+
+    /** true si el canal que se está mirando se puede grabar (una lista HLS, sin transmitir a otra pantalla). */
+    private boolean timeshiftPossible() {
+        return !casting && rendered && curPlayUrl != null
+                && curPlayUrl.toLowerCase(java.util.Locale.ROOT).contains(".m3u8");
+    }
+
+    private void startTimeshiftIfPossible() {
+        if (ts != null || !timeshiftPossible() || channels.isEmpty()) {
+            return;
+        }
+        M3u.Channel ch = channels.get(current);
+        M3u.Channel c = playing != null && playingFor == ch ? playing : ch;
+        File dir = new File(getCacheDir(), "atras");
+        long free = dir.getParentFile() != null ? dir.getParentFile().getUsableSpace() : 0;
+        long maxBytes = Math.max(30L * 1024 * 1024, Math.min(400L * 1024 * 1024, free / 4));
+        ts = new Timeshift(dir, c.headers, maxBytes, isTv ? 4000000L : 2500000L);
+        tsLiveUrl = curPlayUrl;
+        ts.start(curPlayUrl);
+    }
+
+    /** Deja de grabar y borra lo grabado (al cambiar de canal o salir). */
+    private void stopTimeshift() {
+        final Timeshift old = ts;
+        ts = null;
+        tsDelayed = false;
+        tsPaused = false;
+        tsSwitching = false;
+        tsPendingJump = 0;
+        handler.removeCallbacks(tsJumpTask);
+        handler.removeCallbacks(tsTick);
+        if (tsBar != null) {
+            tsBar.setVisibility(View.GONE);
+        }
+        if (old != null) {
+            new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    old.stop();
+                }
+            }, "borrar-grabado").start();
+        }
+    }
+
+    /** Segundo de la grabación que se está viendo ahora. */
+    private double tsNow() {
+        if (ts == null) {
+            return 0;
+        }
+        if (tsPaused && !Double.isNaN(tsPausedAt)) {
+            return tsPausedAt;
+        }
+        if (tsDelayed) {
+            double t = tsSessionStart;
+            if (tsRenderedAt > 0) {
+                t += (SystemClock.uptimeMillis() - tsRenderedAt) / 1000.0;
+            }
+            return Math.min(t, ts.edge());
+        }
+        // en vivo, el reproductor va unos tres segmentos atrás de lo último publicado
+        return Math.max(ts.oldest(), ts.edge() - 3 * ts.segmentDuration());
+    }
+
+    /** ⏸ / ▶. Con datos móviles, la grabación empieza recién acá. */
+    private void tsTogglePause() {
+        if (channels.isEmpty() || casting) {
+            return;
+        }
+        if (tsPaused) {
+            if (ts == null || !ts.ready()) {
+                String why = ts == null ? null : ts.error();
+                tsPaused = false;
+                if (why != null) {
+                    toast("Este canal no se puede pausar: " + why);
+                    stopTimeshift();
+                }
+                tsGoLive();
+                return;
+            }
+            double at = Double.isNaN(tsPausedAt)
+                    ? Math.min(ts.edge(), ts.oldest() + 3 * ts.segmentDuration()) // lo que se veía al pausar
+                    : tsPausedAt;
+            tsPlayFrom(at);
+            return;
+        }
+        if (ts == null) {
+            if (!timeshiftPossible()) {
+                toast("Este canal no se puede pausar");
+                return;
+            }
+            startTimeshiftIfPossible();
+            tsPausedAt = Double.NaN;
+        } else {
+            tsPausedAt = ts.ready() ? tsNow() : Double.NaN;
+        }
+        tsPaused = true;
+        try {
+            if (mp != null) {
+                mp.pause();
+            }
+        } catch (Exception ignored) {
+            // si no se puede pausar, al seguir se arranca de nuevo igual
+        }
+        tsShowBar();
+    }
+
+    /** ⏪ / ⏩: se juntan los toques seguidos y se salta una sola vez. */
+    private void tsJump(int seconds) {
+        if (channels.isEmpty() || casting) {
+            return;
+        }
+        if (ts == null) {
+            if (!timeshiftPossible()) {
+                toast("Este canal no se puede volver atrás");
+                return;
+            }
+            startTimeshiftIfPossible();
+            toast("Empiezo a guardar el vivo: en unos segundos se puede volver atrás");
+            return;
+        }
+        if (!ts.ready()) {
+            toast(ts.error() != null ? "Este canal no se puede volver atrás: " + ts.error()
+                    : "Todavía estoy guardando el vivo, probá en unos segundos");
+            return;
+        }
+        tsPendingJump += seconds;
+        tsShowBar();
+        tsLabel.setText((tsPendingJump < 0 ? "⏪ " : "⏩ ") + Math.abs(tsPendingJump) + " s");
+        handler.removeCallbacks(tsJumpTask);
+        handler.postDelayed(tsJumpTask, 600);
+    }
+
+    private final Runnable tsJumpTask = new Runnable() {
+        @Override
+        public void run() {
+            if (ts == null || tsPendingJump == 0) {
+                return;
+            }
+            double target = tsNow() + tsPendingJump;
+            tsPendingJump = 0;
+            double liveAt = ts.edge() - 4 * ts.segmentDuration();
+            if (target >= liveAt) {
+                tsGoLive();
+            } else {
+                tsPlayFrom(Math.max(ts.oldest(), target));
+            }
+        }
+    };
+
+    private void tsPlayFrom(double t) {
+        String url = ts == null ? null : ts.playFrom(t);
+        if (url == null) {
+            toast("No pude volver atrás en este canal");
+            return;
+        }
+        tsSessionStart = ts.sessionStart();
+        tsDelayed = true;
+        tsPaused = false;
+        tsRenderedAt = 0;
+        tsSwitching = true;
+        setLoading(true);
+        try {
+            ensurePlayer();
+            mp.reset();
+            mp.setDisplay(surface.getHolder());
+            mp.setDataSource(this, Uri.parse(url));
+            mp.prepareAsync();
+        } catch (Exception e) {
+            onPlayerFailure();
+            return;
+        }
+        handler.removeCallbacks(prepareTimeoutTask);
+        handler.postDelayed(prepareTimeoutTask, PREPARE_TIMEOUT_MS);
+        tsShowBar();
+    }
+
+    /** Vuelve a la señal original. Lo grabado se sigue guardando. */
+    private void tsGoLive() {
+        if (!tsDelayed && !tsPaused) {
+            return;
+        }
+        tsDelayed = false;
+        tsPaused = false;
+        // siempre se vuelve a abrir la señal original: así se ve el vivo de verdad y no lo que quedó en pausa
+        if (tsLiveUrl != null) {
+            tsSwitching = true;
+            setLoading(true);
+            startPlayer(token, tsLiveUrl);
+        }
+        tsShowBar();
+    }
+
+    private final Runnable tsTick = new Runnable() {
+        @Override
+        public void run() {
+            if (tsBar != null && tsBar.getVisibility() == View.VISIBLE) {
+                tsUpdateBar();
+                handler.postDelayed(this, 1000);
+            }
+        }
+    };
+
+    private void tsShowBar() {
+        if (tsBar == null || channels.isEmpty() || casting || inPip || !(ts != null || timeshiftPossible())) {
+            return;
+        }
+        tsBar.setVisibility(View.VISIBLE);
+        tsUpdateBar();
+        handler.removeCallbacks(tsTick);
+        handler.postDelayed(tsTick, 1000);
+        handler.removeCallbacks(hideOsd);
+        if (!tsPaused) {
+            handler.postDelayed(hideOsd, OSD_MS);
+        }
+    }
+
+    private void tsUpdateBar() {
+        if (tsBar == null) {
+            return;
+        }
+        tsPlayBtn.setText(tsPaused ? "▶" : "⏸");
+        boolean back = tsDelayed || tsPaused;
+        if (tsPendingJump != 0) {
+            return; // se está mostrando cuánto se va a saltar
+        }
+        if (tsPaused) {
+            double delay = ts != null && ts.ready() && !Double.isNaN(tsPausedAt) ? ts.edge() - tsPausedAt : 0;
+            tsLabel.setText(delay > 1 ? "En pausa  " + Timeshift.formatDelay(delay) : "En pausa");
+        } else if (tsDelayed && ts != null) {
+            tsLabel.setText(Timeshift.formatDelay(ts.edge() - tsNow()));
+        } else if (ts != null && !ts.ready() && ts.error() == null) {
+            tsLabel.setText("En vivo · guardando…");
+        } else {
+            tsLabel.setText("En vivo");
+        }
+        tsLiveBtn.setVisibility(back ? View.VISIBLE : View.GONE);
+    }
+
+    private void buildTimeshiftBar() {
+        tsBar = new LinearLayout(this);
+        tsBar.setOrientation(LinearLayout.HORIZONTAL);
+        tsBar.setGravity(Gravity.CENTER_VERTICAL);
+        tsBar.setPadding(dp(8), dp(6), dp(8), dp(6));
+        tsBar.setBackground(round(Color.argb(200, 16, 20, 26), 28));
+        TextView back = tsButton("⏪ 30", new Runnable() {
+            @Override
+            public void run() {
+                tsJump(-30);
+            }
+        });
+        tsPlayBtn = tsButton("⏸", new Runnable() {
+            @Override
+            public void run() {
+                tsTogglePause();
+            }
+        });
+        tsPlayBtn.setTextSize(isTv ? 26 : 22);
+        TextView fwd = tsButton("30 ⏩", new Runnable() {
+            @Override
+            public void run() {
+                tsJump(30);
+            }
+        });
+        tsLabel = new TextView(this);
+        tsLabel.setTextColor(Color.WHITE);
+        tsLabel.setTextSize(isTv ? 18 : 15);
+        tsLabel.setPadding(dp(10), 0, dp(10), 0);
+        tsLabel.setMinWidth(dp(isTv ? 150 : 110));
+        tsLabel.setGravity(Gravity.CENTER);
+        tsLiveBtn = tsButton("🔴 Vivo", new Runnable() {
+            @Override
+            public void run() {
+                tsGoLive();
+            }
+        });
+        tsBar.addView(back);
+        tsBar.addView(tsPlayBtn);
+        tsBar.addView(fwd);
+        tsBar.addView(tsLabel);
+        tsBar.addView(tsLiveBtn);
+        tsBar.setVisibility(View.GONE);
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        lp.bottomMargin = dp(isTv ? 36 : 28);
+        root.addView(tsBar, lp);
+    }
+
+    private TextView tsButton(String text, final Runnable action) {
+        TextView b = new TextView(this);
+        b.setText(text);
+        b.setTextColor(Color.WHITE);
+        b.setTextSize(isTv ? 20 : 17);
+        b.setGravity(Gravity.CENTER);
+        b.setPadding(dp(14), dp(8), dp(14), dp(8));
+        b.setMinWidth(dp(isTv ? 64 : 52));
+        b.setBackground(pressable(Color.TRANSPARENT, 20));
+        b.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                action.run();
+                tsShowBar();
+            }
+        });
+        return b;
     }
 
     // ------------------------------------------------------------------ acomodar pestañas y favoritos
@@ -4530,6 +4917,31 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
 
         sectionLabel(left, "Este canal");
         View first = tvRow(left, "🔍", "Guía de canales", TvKeys.GUIDE, choose(d, M_SEARCH));
+        if (c != null && !casting && (ts != null || timeshiftPossible())) {
+            tvRow(left, tsPaused ? "▶️" : "⏸️", tsPaused ? "Seguir mirando" : "Pausar", TvKeys.NONE, new Runnable() {
+                @Override
+                public void run() {
+                    d[0].dismiss();
+                    tsTogglePause();
+                }
+            });
+            tvRow(left, "⏪", "Volver 30 segundos", TvKeys.NONE, new Runnable() {
+                @Override
+                public void run() {
+                    d[0].dismiss();
+                    tsJump(-30);
+                }
+            });
+            if (tsDelayed || tsPaused) {
+                tvRow(left, "🔴", "Ir al vivo", TvKeys.NONE, new Runnable() {
+                    @Override
+                    public void run() {
+                        d[0].dismiss();
+                        tsGoLive();
+                    }
+                });
+            }
+        }
         if (c != null) {
             boolean fav = isFavorite(c);
             tvRow(left, fav ? "💛" : "⭐", fav ? "Quitar de favoritos" : "Agregar a favoritos", TvKeys.FAVORITE, choose(d, M_FAV));
@@ -5353,6 +5765,9 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
             return;
         }
         inPip = on;
+        if (on && tsBar != null) {
+            tsBar.setVisibility(View.GONE);
+        }
         pipRequested = false;
         if (!isTv) {
             menuIcon.setVisibility(on ? View.GONE : View.VISIBLE);
@@ -5650,6 +6065,11 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
 
     /** Muestra la ficha del canal actual (y un aviso [extra], si hay). */
     private void showOsd(String extra, boolean sticky) {
+        tsShowBar();
+        showOsdCard(extra, sticky);
+    }
+
+    private void showOsdCard(String extra, boolean sticky) {
         if (channels.isEmpty()) {
             if (extra == null) {
                 return;
