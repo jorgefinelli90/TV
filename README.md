@@ -42,7 +42,7 @@ Abrís la app y empieza a reproducir. Deslizás (o usás ▲ ▼ del control) pa
 - **🎙️ Streaming:** los canales de streaming argentinos en vivo (Luzu TV, Bondi Live, Olga, La Casa, AZZ, Urbana Play, Vorterix, Gelatina, Blender y Neura), los más vistos primero. Solo aparecen como vivos mientras están transmitiendo.
 - Búsqueda por nombre y filtros por **país** y **categoría**.
 - **Canales repetidos unificados:** si un canal viene de varias listas o en varias calidades, aparece una sola vez y las otras direcciones quedan de respaldo.
-- **Canales caídos ocultos**, o grises al final de la guía si así se elige.
+- **Canales caídos ocultos**, o grises al final de la guía si así se elige. Además de lo que prueba cada equipo, la app usa la **revisión nocturna** (ver abajo) para no mostrar señales que desaparecieron.
 
 **Comodidades**
 - ⭐ Favoritos (mantener apretado un canal en la guía) y 🕘 Recientes (los últimos 40).
@@ -174,6 +174,20 @@ Todo se baja de internet al abrir la app: **no hay canales dentro del APK**. Las
 | [iptv-org · completa](https://iptv-org.github.io/iptv/index.m3u) | Todos los idiomas | Sí |
 
 - Se descarta lo que el reproductor del celular no puede abrir: enlaces de **YouTube**, **DASH (.mpd)** y películas a pedido (VOD). Las excepciones son los canales de la pestaña Streaming y los de noticias argentinas (abajo).
+
+### Revisión nocturna
+
+Todas las noches (5:41, hora argentina) GitHub corre [`.github/workflows/revision-nocturna.yml`](.github/workflows/revision-nocturna.yml): arma la misma lista que la app, prueba cada señal con el mismo chequeo (`tools/Revision.java`) y publica en la rama [`health`](https://github.com/jorgefinelli90/TV/tree/health):
+
+- `health.json`: el estado de cada señal. La app lo baja una vez por día (es chico) y oculta las señales que **desaparecieron dos noches seguidas** (no existen, no hay servidor, no son video).
+- `canales.m3u`: **los canales que andan, para cualquier reproductor IPTV**. Sirve, por ejemplo, para un **iPhone**: en una app como *IPTVX*, *GSE Smart IPTV* o *VLC*, agregá la lista con esta dirección (trae la guía de programación):
+
+  `https://raw.githubusercontent.com/jorgefinelli90/TV/health/canales.m3u`
+
+  No incluye los canales que se ven por YouTube, Twitch o Kick (esos necesitan la app).
+- `README.md`: resumen de la revisión y motivos de las fallas.
+
+GitHub prueba desde fuera de la Argentina, y muchas señales argentinas solo se ven desde acá (contestan 403). Por eso **lo bloqueado por país, lo lento y lo que falla una sola noche nunca se oculta**: queda como "inestable" y cada equipo lo prueba por su cuenta. También se puede correr a mano desde la pestaña *Actions* del repositorio (*Run workflow*).
 
 ### Noticias argentinas por YouTube
 
@@ -327,6 +341,7 @@ res/drawable/            íconos y banner (los genera tools/make_icons.py)
 tools/
   make_icons.py          dibuja íconos, banner y los íconos de la ventana flotante
   patch_manifest.py      agrega supportsPictureInPicture al manifiesto binario
+  Revision.java          la revisión nocturna (la corre .github/workflows/revision-nocturna.yml)
 src/app/tvcanales/
   MainActivity.java      pantalla, reproductor, gestos, control remoto, guía, menú, ficha, ventana flotante
   M3u.java               lector de listas M3U (#EXTINF, tvg-id, logo, categoría, cabeceras)
@@ -339,7 +354,8 @@ src/app/tvcanales/
   Labels.java            nombres de países y categorías en castellano
   StreamProbe.java       verificación de canales (memoria de vivos y caídos)
   Timeshift.java         pausar y volver atrás: guarda los segmentos del vivo y se los sirve al reproductor con retraso
-  RemoteHealth.java      chequeo diario de IPTV4FREE
+  RemoteHealth.java      chequeo diario de IPTV4FREE (y lector de la revisión nocturna, que usa el mismo formato)
+  Nightly.java           revisión nocturna: qué se da por caído, noches seguidas, health.json y canales.m3u
   Epg.java               lector XMLTV propio, liviano y en una sola pasada
   LogoLoader.java        logos con caché en memoria y en disco
   CastClient.java        protocolo Google Cast (CASTV2) sin librerías
@@ -375,6 +391,7 @@ Decisiones de diseño:
 
 | Versión | Cambios |
 |---|---|
+| **4.2** | Revisión nocturna: todas las noches GitHub prueba todas las señales y publica qué anda; la app oculta las que desaparecieron dos noches seguidas (nunca lo bloqueado por país). Publica también `canales.m3u` para usar los canales en cualquier reproductor IPTV, por ejemplo en un iPhone |
 | **4.1** | Pausar y volver atrás en vivo: la app guarda hasta 30 minutos del canal que estás mirando (en Wi-Fi de entrada; con datos, desde que ponés pausa) y te deja pausar, volver y adelantar de a 30 segundos y volver al vivo. Se borra al cambiar de canal. Solo canales HLS (la mayoría) |
 | **4.0** | **Menú de la tele más rápido y simple:** OK abre el menú de un toque, aparece sin animación, en dos columnas de una línea y con el foco bien marcado. La guía abre más rápido (los nombres de los canales se preparan una sola vez) y no se redibuja si no cambió nada. **Teclas de colores:** 🔴 ocultar canal (con lista en Ajustes para que vuelva), 🟢 favorito, 🟡 canal anterior, 🔵 guía. En el celular no cambia nada |
 | **3.9** | **Favoritos en el inicio de Android TV:** una fila con tus favoritos en el inicio de la tele (Android 8+); tocás uno y abre directo en ese canal. Nuevo permiso `WRITE_EPG_DATA`, solo para escribir esa fila |

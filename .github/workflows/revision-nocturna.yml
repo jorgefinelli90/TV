@@ -1,0 +1,53 @@
+# Revisión nocturna de canales: prueba todas las señales con el mismo chequeo que la app y publica en la rama "health":
+#   health.json  -> la app oculta las señales que desaparecieron dos noches seguidas
+#   canales.m3u  -> los canales que andan, para cualquier reproductor IPTV (por ejemplo, en un iPhone)
+#   README.md    -> resumen de la revisión
+# GitHub prueba desde fuera de la Argentina: lo bloqueado por país (403) nunca se oculta.
+name: Revisión nocturna de canales
+
+on:
+  schedule:
+    - cron: "41 8 * * *" # 5:41 en Argentina
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+concurrency:
+  group: revision-nocturna
+  cancel-in-progress: false
+
+jobs:
+  revisar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Compilar (solo el código sin Android)
+        run: |
+          mkdir -p out
+          javac --release 8 -nowarn -d out $(grep -L "^import android" src/app/tvcanales/*.java) tools/Revision.java
+
+      - name: Bajar la revisión anterior (para contar noches seguidas)
+        run: curl -fsSL -o anterior.json "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/health/health.json" || echo "sin revisión anterior"
+
+      - name: Revisar los canales
+        run: java -cp out Revision salida anterior.json
+
+      - name: Publicar en la rama health
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cd salida
+          git init -q -b health
+          git config user.name "Revisión nocturna"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add health.json canales.m3u README.md
+          git commit -q -m "Revisión del $(date -u +%Y-%m-%d)"
+          git push -q -f "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" health

@@ -73,7 +73,7 @@ public final class RemoteHealth {
     }
 
     /** Igual que urlKey() de IPTV4FREE: SHA-1 de la dirección, en hexa, primeras 12 letras. */
-    static String key(String url) {
+    public static String key(String url) {
         try {
             byte[] d = MessageDigest.getInstance("SHA-1").digest(url.getBytes("UTF-8"));
             StringBuilder b = new StringBuilder(12);

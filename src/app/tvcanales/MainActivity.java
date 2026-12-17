@@ -1389,7 +1389,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
         b.append("Verificados andando: ").append(alive).append(" · sin señal: ").append(dead)
                 .append(" · sin verificar: ").append(allChannels.size() - alive - dead)
                 .append(hideDead() ? " · los sin señal están ocultos" : "").append('\n');
-        b.append("Chequeo IPTV4FREE: ").append(healthStatus).append("\n");
+        b.append("Chequeos diarios: ").append(healthStatus).append("\n");
         b.append("Pestañas:");
         for (int t : tabOrder) {
             b.append(' ').append(Tabs.NAMES[t]).append(' ').append(Tabs.build(t, allChannels, favorites, recents).size());
@@ -1703,7 +1703,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
         c.setConnectTimeout(10000);
         c.setReadTimeout(20000);
         c.setUseCaches(false);
-        c.setRequestProperty("User-Agent", "TVCanales/4.1");
+        c.setRequestProperty("User-Agent", "TVCanales/4.2");
         if (accept != null) {
             c.setRequestProperty("Accept", accept);
         }
@@ -1766,34 +1766,46 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
                         files.add(f);
                     }
                 }
-                // chequeo diario de IPTV4FREE (chico): qué direcciones de su catálogo andan
-                File hf = new File(getFilesDir(), "i4f_health.json");
-                long hAge = hf.exists() ? System.currentTimeMillis() - hf.lastModified() : Long.MAX_VALUE;
-                if (force || hAge > EPG_MAX_AGE_MS) {
-                    downloadToFile(RemoteHealth.URL, hf);
-                }
-                RemoteHealth rh = hf.exists() ? RemoteHealth.parse(readFile(hf)) : null;
-                if (rh != null) {
-                    java.util.Set<String> deadSet = new java.util.HashSet<String>();
+                // chequeos diarios (chicos): el de IPTV4FREE y la revisión nocturna propia (.github/workflows)
+                java.util.Set<String> deadSet = new java.util.HashSet<String>();
+                StringBuilder hs = new StringBuilder();
+                String[][] checks = {
+                    {RemoteHealth.URL, "i4f_health.json", "IPTV4FREE"},
+                    {Nightly.HEALTH_URL, "noche_health.json", "Revisión nocturna"},
+                };
+                for (String[] chk : checks) {
+                    File hf = new File(getFilesDir(), chk[1]);
+                    long hAge = hf.exists() ? System.currentTimeMillis() - hf.lastModified() : Long.MAX_VALUE;
+                    if (force || hAge > EPG_MAX_AGE_MS) {
+                        downloadToFile(chk[0], hf);
+                    }
+                    RemoteHealth rh = hf.exists() ? RemoteHealth.parse(readFile(hf)) : null;
+                    if (hs.length() > 0) {
+                        hs.append(" · ");
+                    }
+                    if (rh == null) {
+                        hs.append(chk[2]).append(": no disponible");
+                        continue;
+                    }
                     long nowH = System.currentTimeMillis();
                     int known = 0;
+                    int bad = 0;
                     for (M3u.Channel c : snap) {
                         for (M3u.Channel v : variants(c)) {
                             Boolean w = rh.works(v.url, nowH);
                             if (w != null) {
                                 known++;
-                                if (!w) {
-                                    deadSet.add(v.url);
+                                if (!w && deadSet.add(v.url)) {
+                                    bad++;
                                 }
                             }
                         }
                     }
-                    remoteDead = deadSet;
-                    healthStatus = known + " direcciones chequeadas, " + deadSet.size() + " fallan ("
-                            + Math.max(0, (nowH - rh.checked) / 3600000) + " h de antigüedad)";
-                } else {
-                    healthStatus = "no disponible";
+                    hs.append(chk[2]).append(": ").append(known).append(" direcciones chequeadas, ").append(bad)
+                            .append(" caídas (").append(Math.max(0, (nowH - rh.checked) / 3600000)).append(" h)");
                 }
+                remoteDead = deadSet;
+                healthStatus = hs.toString();
                 long t0 = System.currentTimeMillis();
                 Map<String, List<Epg.Prog>> m = new HashMap<String, List<Epg.Prog>>();
                 if (!files.isEmpty()) {

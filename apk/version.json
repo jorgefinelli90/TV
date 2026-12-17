@@ -1,9 +1,9 @@
 {
-  "versionCode": 32,
-  "versionName": "4.1",
+  "versionCode": 33,
+  "versionName": "4.2",
   "novedades": [
-    "Pausar y volver atrás en vivo: tocá la pantalla y usá la barra de abajo (⏪ 30 s · ⏸ · 30 s ⏩ · 🔴 Vivo)",
-    "En la tele: teclas ⏯ ⏪ ⏩ del control, o desde el menú",
-    "Con Wi-Fi guarda hasta 30 minutos del canal que mirás; con datos, desde que ponés pausa"
+    "Revisión nocturna: todas las noches se prueban todos los canales y la app deja de mostrar los que desaparecieron",
+    "Nunca se ocultan los bloqueados por país ni los que fallan una sola noche",
+    "Nueva lista canales.m3u para usar los canales en cualquier reproductor IPTV (por ejemplo, en un iPhone)"
   ]
 }
