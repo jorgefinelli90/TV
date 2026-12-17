@@ -25,6 +25,9 @@ public final class M3u {
         public final String source;
         /** Otras direcciones del mismo canal (de otras listas o calidades), para probar si esta falla. */
         public final List<Channel> alts;
+        /** Sources.keyOf y ChannelOrder.normOf ya calculados (nombre, dirección y país no cambian nunca). */
+        volatile String keyCache;
+        volatile String normCache;
 
         public Channel(String name, String url, String id, Map<String, String> headers) {
             this(name, url, id, headers, "");

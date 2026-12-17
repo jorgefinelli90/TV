@@ -107,11 +107,27 @@ public final class ChannelOrder {
         if (s == null) {
             return "";
         }
-        String t = Normalizer.normalize(s, Normalizer.Form.NFD).replaceAll("\\p{M}+", "");
+        // patrones ya compilados: String.replaceAll compila el patrón en cada llamada y esto corre por cada canal
+        String t = MARKS.matcher(Normalizer.normalize(s, Normalizer.Form.NFD)).replaceAll("");
         t = t.toLowerCase(Locale.ROOT);
-        t = t.replaceAll("\\([^)]*\\)", " ").replaceAll("\\[[^\\]]*\\]", " ");
-        t = t.replaceAll("[^a-z0-9+]+", " ").trim();
+        t = BRACKETS.matcher(PARENS.matcher(t).replaceAll(" ")).replaceAll(" ");
+        t = NON_WORD.matcher(t).replaceAll(" ").trim();
         return t;
+    }
+
+    static final java.util.regex.Pattern MARKS = java.util.regex.Pattern.compile("\\p{M}+");
+    static final java.util.regex.Pattern PARENS = java.util.regex.Pattern.compile("\\([^)]*\\)");
+    static final java.util.regex.Pattern BRACKETS = java.util.regex.Pattern.compile("\\[[^\\]]*\\]");
+    static final java.util.regex.Pattern NON_WORD = java.util.regex.Pattern.compile("[^a-z0-9+]+");
+
+    /** {@link #norm} del nombre del canal, calculado una sola vez por canal (la guía lo pide para todos al abrirse). */
+    public static String normOf(M3u.Channel c) {
+        String n = c.normCache;
+        if (n == null) {
+            n = norm(c.name);
+            c.normCache = n;
+        }
+        return n;
     }
 
     /** true si el tvg-id termina en el código de país "ar" (ej. "Telefe.ar" o "Telefe.ar@SD"). */

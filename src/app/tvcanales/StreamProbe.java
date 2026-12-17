@@ -187,18 +187,32 @@ public final class StreamProbe {
 
     public void markAlive(String url, String playUrl) {
         cache.put(url, new Entry(true, playUrl, System.currentTimeMillis() + ALIVE_TTL));
+        changes.incrementAndGet();
     }
 
     /** El reproductor no pudo con este canal aunque el chequeo HTTP dio bien (códec, DRM, bloqueo...). */
     public void markDead(String url) {
         long ttl = Streaming.isLivePage(url) ? Math.min(PLAYER_DEAD_TTL, LIVE_PAGE_DEAD_TTL) : PLAYER_DEAD_TTL;
         cache.put(url, new Entry(false, null, System.currentTimeMillis() + ttl));
+        changes.incrementAndGet();
         maybeSave();
     }
 
     /** Olvida lo que se sabía de un canal (por ejemplo cuando el usuario lo elige a mano: que se pruebe de nuevo). */
     public void forget(String url) {
-        cache.remove(url);
+        if (cache.remove(url) != null) {
+            changes.incrementAndGet();
+        }
+    }
+
+    private final java.util.concurrent.atomic.AtomicInteger changes = new java.util.concurrent.atomic.AtomicInteger();
+
+    /**
+     * Sube cada vez que cambia lo que se sabe de algún canal. La guía lo compara para redibujarse solo si hace falta
+     * (antes se redibujaba entera cada 3 segundos, y en la tele eso se notaba al moverse con el control).
+     */
+    public int changes() {
+        return changes.get();
     }
 
     /** Verificación de baja prioridad (barrido inicial): usa su propia cola y no demora a los canales vecinos. */
@@ -299,6 +313,7 @@ public final class StreamProbe {
             }
         }
         cache.put(url, new Entry(r.alive, r.playUrl, System.currentTimeMillis() + ttl));
+        changes.incrementAndGet();
         maybeSave();
         return r;
     }
@@ -994,7 +1009,9 @@ public final class StreamProbe {
             return null;
         }
         if (e.expires <= System.currentTimeMillis()) {
-            cache.remove(url);
+            if (cache.remove(url) != null) {
+                changes.incrementAndGet(); // venció: pasa a "sin probar", la guía tiene que dejar de mostrarlo caído
+            }
             return null;
         }
         if (e.alive && e.playUrl == null && Streaming.isLivePage(url)) {
