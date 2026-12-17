@@ -1,12 +1,8 @@
 {
-  "versionCode": 30,
-  "versionName": "3.9",
+  "versionCode": 31,
+  "versionName": "4.0",
   "novedades": [
-    "C5N, LN+, Crónica, TN y A24 en Noticias (por su vivo de YouTube)",
-    "Kick como señal de respaldo de Luzu TV",
-    "Avisame cuando empiece: avisos de programas desde Programación",
-    "Exportar e importar favoritos y ajustes, y pasarlos desde el celular a la tele",
-    "Documentales: 22 canales, solo con señal oficial y gratis",
-    "Fila de Favoritos en el inicio de Android TV"
+    "Menú de Android TV más rápido y simple",
+    "Teclas de colores del control para ir directo a lo más usado"
   ]
 }
