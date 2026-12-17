@@ -135,8 +135,12 @@ No pide cuenta, no tiene publicidad propia y no manda datos a ningún servidor p
 | ▲ ▼ / CH+ CH− | Cambiar de canal |
 | ◀ ▶ | Bajar / subir el volumen |
 | Números | Ir al canal con ese número en la pestaña |
-| OK | Ficha del canal (**OK dos veces** abre el menú) |
-| MENU | Menú |
+| OK | Menú (en la tele, de un solo toque) |
+| MENU | Menú (otra vez lo cierra) |
+| 🔴 Roja | Ocultar el canal (en la guía, el marcado). Otra roja enseguida lo deshace |
+| 🟢 Verde | Agregar o quitar de favoritos (en la guía, el marcado) |
+| 🟡 Amarilla | Canal anterior |
+| 🔵 Azul | Abrir o cerrar la guía de canales |
 | INFO | Programación del canal |
 | GUIDE / SEARCH | Guía de canales |
 | LAST | Canal anterior |
@@ -144,6 +148,8 @@ No pide cuenta, no tiene publicidad propia y no manda datos a ningún servidor p
 
 ### El menú
 
+- **En la tele** es más simple, en dos columnas de una línea por opción (▲ ▼ para moverse, ◀ ▶ para pasar de columna). *Este canal:* 🔍 Guía · ⭐ Favorito · 🙈 Ocultar · ↩️ Anterior · 📅 Programación · ⏰ Apagado, con el punto de la tecla de colores que hace lo mismo. *Más opciones:* ⚙️ Ajustes · 📡 Chromecast · 🖼️ Flotante · ➕ Fuentes · 🔄 Actualizar · 📊 Diagnóstico. Lo que tiene el foco se ve en azul con borde blanco, y abajo de la guía hay una ayuda con las cuatro teclas de colores.
+- **Canales ocultos:** Ajustes → 🙈 Canales ocultos muestra la lista para que vuelva uno o todos.
 - **Mirar:** 🔍 Guía · 📡 Chromecast / TV · ⭐ Favorito · 📅 Programa · ↩️ Anterior · 🖼️ Flotante · ⏰ Apagado.
 - **Canales:** ➕ Fuentes de canales · 🔄 Actualizar lista · ⚙️ Ajustes · 📊 Estado y diagnóstico.
 - **Ajustes:** ocultar canales sin señal · volver a probarlos · al abrir, seguir con el último canal · precargar el canal siguiente (prendido de fábrica) · buscar actualización · ventana flotante al salir de la app.
@@ -365,6 +371,7 @@ Decisiones de diseño:
 
 | Versión | Cambios |
 |---|---|
+| **4.0** | **Menú de la tele más rápido y simple:** OK abre el menú de un toque, aparece sin animación, en dos columnas de una línea y con el foco bien marcado. La guía abre más rápido (los nombres de los canales se preparan una sola vez) y no se redibuja si no cambió nada. **Teclas de colores:** 🔴 ocultar canal (con lista en Ajustes para que vuelva), 🟢 favorito, 🟡 canal anterior, 🔵 guía. En el celular no cambia nada |
 | **3.9** | **Favoritos en el inicio de Android TV:** una fila con tus favoritos en el inicio de la tele (Android 8+); tocás uno y abre directo en ese canal. Nuevo permiso `WRITE_EPG_DATA`, solo para escribir esa fila |
 | **3.8** | **Documentales con los 22 canales:** después de los argentinos van, en orden, los de la lista que tienen señal gratis y oficial (hoy HGTV, Food Network y National Geographic). Las copias pagas sin permiso no se destacan |
 | **3.7** | **Pasar favoritos y ajustes a otro equipo:** Ajustes → Exportar arma un código; en la TV, Ajustes → Recibir desde el celular lo toma desde el navegador del celular (mismo Wi-Fi). Los favoritos se suman, los ajustes se reemplazan, y siempre pregunta antes |

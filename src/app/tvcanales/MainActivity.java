@@ -153,6 +153,20 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
     private List<M3u.Channel> channels = new ArrayList<M3u.Channel>();
     /** Todos los canales (lista principal + fuentes extra), con los repetidos unificados. */
     private List<M3u.Channel> allChannels = new ArrayList<M3u.Channel>();
+    /** Todos, incluidos los que se ocultaron con la tecla roja (allChannels es esta lista sin los ocultos). */
+    private List<M3u.Channel> fullChannels = new ArrayList<M3u.Channel>();
+    /** Claves de los canales ocultos a mano (pref "hidden"). */
+    private List<String> hidden = new ArrayList<String>();
+    /** Lo último que se ocultó, para deshacerlo con otra roja enseguida. */
+    private String lastHiddenKey;
+    private long lastHiddenAt;
+    /** Con qué listas se armó la guía la última vez: si no cambió nada, abrirla no rehace nada. */
+    private List<M3u.Channel> guideFrom;
+    private List<String> guideFavs;
+    private List<String> guideRecents;
+    /** Cambios de StreamProbe ya dibujados en la guía, y vueltas del refresco sin redibujar. */
+    private int gridSeen = -1;
+    private int gridIdle;
     private int activeTab = Tabs.ALL;
     private List<String> favorites = new ArrayList<String>();
     /** Fila "Favoritos" del inicio de Android TV: lo guardado la vez anterior y lo último que se mandó. */
@@ -322,7 +336,13 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
         @Override
         public void run() {
             if (searchOpen) { // a medida que se verifican, los canales se marcan "sin señal" en la grilla
-                adapter.notifyDataSetChanged();
+                // solo si cambió algo (o cada 30 s, por el "Ahora"): redibujar todo cada 3 s trababa el control en la tele
+                int ch = probe.changes();
+                if (ch != gridSeen || ++gridIdle >= 10) {
+                    gridSeen = ch;
+                    gridIdle = 0;
+                    adapter.notifyDataSetChanged();
+                }
                 handler.postDelayed(this, 3000);
             }
         }
@@ -467,6 +487,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
         prefs = getSharedPreferences("tvcanales", MODE_PRIVATE);
         favorites = readKeys("favs");
         recents = readKeys("recent");
+        hidden = readKeys("hidden");
         if (isTv && HomeChannel.supported(this)) {
             homeRowCache = HomeChannel.cached(this);
         }
@@ -881,6 +902,13 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
         if (searchOpen && remoteArrange(e)) {
             return true;
         }
+        int colorKey = TvKeys.action(code);
+        if (colorKey != TvKeys.NONE) {
+            if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) {
+                onColorKey(colorKey);
+            }
+            return true;
+        }
         if (casting && !searchOpen && (code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN)) {
             if (e.getAction() == KeyEvent.ACTION_DOWN) {
                 changeVolume(code == KeyEvent.KEYCODE_VOLUME_UP ? 1 : -1);
@@ -959,10 +987,10 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
                     if (firstPress) {
                         if (statusRetry) {
                             retry();
-                        } else if (isTv && osdCard.getVisibility() == View.VISIBLE) {
-                            openMenu(); // OK con el cartel a la vista = menú
+                        } else if (isTv) {
+                            openMenu(); // en la tele, OK abre el menú de una (antes había que apretarlo dos veces)
                         } else {
-                            showOsd(isTv ? "OK otra vez: menú" : null, false);
+                            showOsd(null, false);
                         }
                     }
                     return true;
@@ -1084,7 +1112,8 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
     /** La lista completa cambió (carga, actualización, fuentes nuevas): rehace la pestaña sin mover el canal actual. */
     private void setAll(List<M3u.Channel> unified) {
         // las señales de noticias por YouTube (C5N, LN+, Crónica…) y los canales de streaming van siempre
-        allChannels = Streaming.withStreaming(Streaming.withLiveNews(unified));
+        fullChannels = Streaming.withStreaming(Streaming.withLiveNews(unified));
+        allChannels = TvKeys.withoutKeys(fullChannels, hidden); // los ocultos con la tecla roja no aparecen en ningún lado
         syncHomeRow();
         M3u.Channel keep = channels.isEmpty() ? null : channels.get(Math.min(current, channels.size() - 1));
         int want = prefs.getInt("tab", Tabs.ALL);
@@ -3222,7 +3251,13 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
         grid.setVerticalSpacing(dp(8));
         grid.setPadding(dp(10), dp(4), dp(10), dp(10));
         grid.setClipToPadding(false);
-        grid.setSelector(new ColorDrawable(Color.argb(120, 70, 150, 255)));
+        if (isTv) { // con el control: un marco blanco grueso, que se vea de lejos dónde está parado
+            android.graphics.drawable.GradientDrawable frame = round(Color.argb(70, 70, 150, 255), 12);
+            frame.setStroke(dp(3), Color.WHITE);
+            grid.setSelector(frame);
+        } else {
+            grid.setSelector(new ColorDrawable(Color.argb(120, 70, 150, 255)));
+        }
         grid.setDrawSelectorOnTop(true);
         grid.setOnItemClickListener(new AdapterView.OnItemClickListener() {
             @Override
@@ -3277,6 +3312,15 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
         trashLp.setMargins(dp(10), dp(2), dp(10), 0);
         gridBox.addView(trashZone, trashLp);
         panel.addView(gridBox, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        if (isTv) { // qué hace cada tecla de colores sobre el canal marcado
+            TextView keys = new TextView(this);
+            keys.setText(TvKeys.LEGEND_GUIDE);
+            keys.setTextColor(Color.argb(190, 255, 255, 255));
+            keys.setTextSize(15);
+            keys.setGravity(Gravity.CENTER);
+            keys.setPadding(dp(10), dp(6), dp(10), dp(10));
+            panel.addView(keys);
+        }
         return panel;
     }
 
@@ -3479,8 +3523,9 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
         guideList = Tabs.build(Tabs.FAVORITES, allChannels, favorites, recents);
         guideNorm = new String[guideList.size()];
         for (int i = 0; i < guideNorm.length; i++) {
-            guideNorm[i] = ChannelOrder.norm(guideList.get(i).name);
+            guideNorm[i] = ChannelOrder.normOf(guideList.get(i));
         }
+        guideFavs = null; // la próxima vez que se abra, se arma de nuevo
         int first = grid.getFirstVisiblePosition();
         refilter();
         grid.setSelection(first);
@@ -3660,17 +3705,23 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
 
     /** Muestra en la guía los canales de la pestaña [tab] (con la búsqueda y los filtros que haya). */
     private void loadGuide(int tab) {
+        boolean same = tab == guideTab && guideFrom == allChannels && guideFavs == favorites && guideRecents == recents;
         guideTab = tab;
-        guideList = Tabs.build(tab, allChannels, favorites, recents);
-        scanList(guideList);
-        guideNorm = new String[guideList.size()];
-        for (int i = 0; i < guideNorm.length; i++) {
-            guideNorm[i] = ChannelOrder.norm(guideList.get(i).name);
+        if (!same) { // armar la pestaña y los nombres para buscar solo si cambió algo desde la última vez
+            guideList = Tabs.build(tab, allChannels, favorites, recents);
+            guideNorm = new String[guideList.size()];
+            for (int i = 0; i < guideNorm.length; i++) {
+                guideNorm[i] = ChannelOrder.normOf(guideList.get(i));
+            }
+            guideFrom = allChannels;
+            guideFavs = favorites;
+            guideRecents = recents;
         }
+        scanList(guideList);
         for (int i = 0; i < tabViews.length; i++) {
             boolean on = i == tab;
             tabViews[i].setTextColor(on ? Color.BLACK : Color.WHITE);
-            tabViews[i].setBackground(on ? round(ACCENT, 20) : pressable(TILE, 20));
+            tabViews[i].setBackground(on ? selectedTab() : pressable(TILE, 20));
             tabViews[i].setTypeface(on ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
         }
         refilter();
@@ -3698,8 +3749,11 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
             return;
         }
         searchOpen = true;
-        // Con las barras del sistema visibles el teclado achica la grilla en vez de taparla
-        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_VISIBLE);
+        // Con las barras del sistema visibles el teclado achica la grilla en vez de taparla. En la tele no hay barras:
+        // cambiar esto solo obligaba a rearmar toda la pantalla al abrir la guía
+        if (!isTv) {
+            getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_VISIBLE);
+        }
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
                 | WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN);
         searchBox.setText("");
@@ -4027,6 +4081,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
     // ------------------------------------------------------------------ menú
 
     private static final int M_SEARCH = 1;
+    private static final int M_HIDE_CHANNEL = 90;
     private static final int M_PIP = 2;
     private static final int M_PIP_AUTO = 3;
     private static final int M_CAST = 4;
@@ -4048,6 +4103,8 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
     private static final int ACCENT = Color.rgb(108, 180, 238);
     private static final int SHEET = Color.rgb(24, 28, 35);
     private static final int TILE = Color.rgb(38, 44, 55);
+    /** Fondo de lo que tiene el foco en la tele. */
+    private static final int FOCUS_TV = Color.rgb(36, 98, 160);
 
     private android.graphics.drawable.GradientDrawable round(int color, int radiusDp) {
         android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
@@ -4063,10 +4120,28 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
                 Math.min(255, Color.green(color) + 30), Math.min(255, Color.blue(color) + 34)), radiusDp);
         android.graphics.drawable.GradientDrawable focused = round(Color.rgb(Math.min(255, Color.red(color) + 18),
                 Math.min(255, Color.green(color) + 22), Math.min(255, Color.blue(color) + 30)), radiusDp);
-        focused.setStroke(dp(2), ACCENT);
+        if (isTv) { // con el control el foco tiene que verse de lejos: azul lleno y borde blanco
+            focused = round(FOCUS_TV, radiusDp);
+            focused.setStroke(dp(3), Color.WHITE);
+        } else {
+            focused.setStroke(dp(2), ACCENT);
+        }
         st.addState(new int[] {android.R.attr.state_pressed}, pressed);
         st.addState(new int[] {android.R.attr.state_focused}, focused);
         st.addState(new int[] {}, round(color, radiusDp));
+        return st;
+    }
+
+    /** Pestaña elegida de la guía: celeste; en la tele, con borde blanco cuando además tiene el foco. */
+    private android.graphics.drawable.Drawable selectedTab() {
+        if (!isTv) {
+            return round(ACCENT, 20);
+        }
+        android.graphics.drawable.StateListDrawable st = new android.graphics.drawable.StateListDrawable();
+        android.graphics.drawable.GradientDrawable focused = round(ACCENT, 20);
+        focused.setStroke(dp(3), Color.WHITE);
+        st.addState(new int[] {android.R.attr.state_focused}, focused);
+        st.addState(new int[] {}, round(ACCENT, 20));
         return st;
     }
 
@@ -4122,18 +4197,36 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
         if (w != null) {
             w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
             w.setDimAmount(0.55f);
-        }
-        currentSheet = d;
-        d.show();
-        if (w != null) {
+            // el tamaño antes de mostrarla (antes iba después y la hoja se medía y dibujaba dos veces)
             if (isTv) {
-                w.setLayout(dp(640), ViewGroup.LayoutParams.WRAP_CONTENT);
+                w.setLayout(dp(isMainMenu ? 820 : 640), ViewGroup.LayoutParams.WRAP_CONTENT);
                 w.setGravity(Gravity.CENTER);
+                w.setWindowAnimations(0); // en la tele aparece al instante, sin la animación de entrada
             } else {
                 w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
                 w.setGravity(Gravity.BOTTOM);
             }
         }
+        if (isTv && isMainMenu) {
+            d.setOnKeyListener(new DialogInterface.OnKeyListener() {
+                @Override
+                public boolean onKey(DialogInterface dialog, int keyCode, KeyEvent event) {
+                    int action = TvKeys.action(keyCode);
+                    if (action == TvKeys.NONE && keyCode != KeyEvent.KEYCODE_MENU) {
+                        return false;
+                    }
+                    if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                        d.dismiss(); // MENÚ cierra el menú; una de colores lo cierra y hace lo suyo
+                        if (action != TvKeys.NONE) {
+                            onColorKey(action);
+                        }
+                    }
+                    return true;
+                }
+            });
+        }
+        currentSheet = d;
+        d.show();
         return d;
     }
 
@@ -4343,6 +4436,10 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
         if (menuOpen || inPip || searchOpen) {
             return;
         }
+        if (isTv) {
+            openTvMenu();
+            return;
+        }
         final android.app.Dialog[] d = new android.app.Dialog[1];
         LinearLayout box = sheetBox();
         String sub = null;
@@ -4367,7 +4464,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
         boolean fav = c != null && isFavorite(c);
         tiles.add(tile(fav ? "💛" : "⭐", fav ? "Quitar fav." : "Favorito", c != null, choose(d, M_FAV)));
         tiles.add(tile("📅", "Programa", c != null && progsOf(c) != null, choose(d, M_SCHEDULE)));
-        boolean hasPrev = prevKey != null && indexOfKey(allChannels, prevKey, -1) >= 0;
+        boolean hasPrev = prevKey != null; // si ya no está en la lista, goPrevious lo avisa (antes se buscaba entre todos al abrir)
         tiles.add(tile("↩️", "Anterior", hasPrev, choose(d, M_PREV)));
         if (pipSupported() && !casting) {
             tiles.add(tile("🖼️", "Flotante", true, choose(d, M_PIP)));
@@ -4396,6 +4493,263 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
         }
     }
 
+    /**
+     * El menú en la tele: dos columnas de filas simples (▲▼ dentro de cada una, ◀▶ para pasar de una a la otra), sin
+     * grilla de botones. Lo que más se usa a la izquierda, con el punto de la tecla de colores que hace lo mismo.
+     */
+    private void openTvMenu() {
+        final android.app.Dialog[] d = new android.app.Dialog[1];
+        LinearLayout box = sheetBox();
+        M3u.Channel c = channels.isEmpty() ? null : channels.get(current);
+        String title = "📺  TV Canales";
+        String sub = null;
+        if (c != null) {
+            title = "▶  " + (current + 1) + "  " + c.name;
+            sub = Tabs.ICONS[activeTab] + "  " + Tabs.NAMES[activeTab] + " · " + (current + 1) + " de " + channels.size();
+            String now = nowLine(c);
+            if (now != null) {
+                sub += "\n" + now.split("\n")[0];
+            }
+        }
+        if (casting) {
+            sub = (sub == null ? "" : sub + "\n") + "📡  Transmitiendo a " + cast.deviceName();
+        }
+        sheetTitle(box, title, sub);
+
+        LinearLayout cols = new LinearLayout(this);
+        cols.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout left = new LinearLayout(this);
+        left.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout right = new LinearLayout(this);
+        right.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        llp.rightMargin = dp(14);
+        cols.addView(left, llp);
+        cols.addView(right, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        box.addView(cols);
+
+        sectionLabel(left, "Este canal");
+        View first = tvRow(left, "🔍", "Guía de canales", TvKeys.GUIDE, choose(d, M_SEARCH));
+        if (c != null) {
+            boolean fav = isFavorite(c);
+            tvRow(left, fav ? "💛" : "⭐", fav ? "Quitar de favoritos" : "Agregar a favoritos", TvKeys.FAVORITE, choose(d, M_FAV));
+            tvRow(left, "🙈", "Ocultar este canal", TvKeys.HIDE, choose(d, M_HIDE_CHANNEL));
+        }
+        if (prevKey != null) {
+            tvRow(left, "↩️", "Canal anterior", TvKeys.PREVIOUS, choose(d, M_PREV));
+        }
+        if (c != null && progsOf(c) != null) {
+            tvRow(left, "📅", "Programación", TvKeys.NONE, choose(d, M_SCHEDULE));
+        }
+        tvRow(left, "⏰", sleepAt > 0 ? "Se apaga en " + Math.max(1, (sleepAt - System.currentTimeMillis()) / 60000) + " min"
+                : "Apagado automático", TvKeys.NONE, choose(d, M_SLEEP));
+
+        sectionLabel(right, "Más opciones");
+        tvRow(right, "⚙️", "Ajustes", TvKeys.NONE, choose(d, M_SETTINGS));
+        tvRow(right, casting ? "⏹️" : "📡", casting ? "Dejar de transmitir" : "Chromecast / otra TV", TvKeys.NONE,
+                choose(d, M_CAST));
+        if (pipSupported() && !casting) {
+            tvRow(right, "🖼️", "Ventana flotante", TvKeys.NONE, choose(d, M_PIP));
+        }
+        tvRow(right, "➕", "Fuentes de canales", TvKeys.NONE, choose(d, M_SOURCES));
+        tvRow(right, "🔄", "Actualizar lista", TvKeys.NONE, choose(d, M_REFRESH));
+        tvRow(right, "📊", "Estado y diagnóstico", TvKeys.NONE, choose(d, M_DIAG));
+
+        menuOpen = true;
+        d[0] = sheet(box, true);
+        first.requestFocus();
+    }
+
+    /** Una fila del menú de la tele: una sola línea, y a la derecha el punto de la tecla de colores que hace lo mismo. */
+    private View tvRow(LinearLayout col, String icon, String label, int colorKey, final Runnable action) {
+        LinearLayout r = new LinearLayout(this);
+        r.setOrientation(LinearLayout.HORIZONTAL);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setPadding(dp(12), dp(9), dp(12), dp(9));
+        r.setBackground(pressable(TILE, 12));
+        TextView ic = new TextView(this);
+        ic.setText(icon);
+        ic.setTextSize(20);
+        ic.setGravity(Gravity.CENTER);
+        r.addView(ic, new LinearLayout.LayoutParams(dp(36), ViewGroup.LayoutParams.WRAP_CONTENT));
+        TextView lb = new TextView(this);
+        lb.setText(label);
+        lb.setTextColor(Color.WHITE);
+        lb.setTextSize(18);
+        lb.setSingleLine(true);
+        lb.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        lb.setPadding(dp(8), 0, dp(8), 0);
+        r.addView(lb, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        String dot = TvKeys.dot(colorKey);
+        if (dot.length() > 0) {
+            TextView k = new TextView(this);
+            k.setText(dot);
+            k.setTextSize(14);
+            r.addView(k);
+        }
+        r.setFocusable(true);
+        r.setClickable(true);
+        r.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                action.run();
+            }
+        });
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = dp(6);
+        col.addView(r, lp);
+        return r;
+    }
+
+    // ------------------------------------------------------------------ teclas de colores y canales ocultos
+
+    /** Una tecla de colores: sobre el canal que se mira o, con la guía abierta, sobre el canal marcado. */
+    private void onColorKey(int action) {
+        if (inPip || remoteMove != 0) {
+            return;
+        }
+        switch (action) {
+            case TvKeys.HIDE:
+                hideChannel(colorTarget());
+                break;
+            case TvKeys.FAVORITE: {
+                M3u.Channel c = colorTarget();
+                if (c == null) {
+                    break;
+                }
+                toggleFavorite(c);
+                if (searchOpen) {
+                    reloadGuideKeepingSpot();
+                } else {
+                    showOsd(null, false);
+                }
+                break;
+            }
+            case TvKeys.PREVIOUS:
+                closeSearch();
+                goPrevious();
+                break;
+            case TvKeys.GUIDE:
+                if (searchOpen) {
+                    closeSearch();
+                } else {
+                    openSearch();
+                }
+                break;
+            default:
+                break;
+        }
+    }
+
+    /** El canal sobre el que actúa una tecla de colores, o null (con un aviso) si en la guía no hay ninguno marcado. */
+    private M3u.Channel colorTarget() {
+        if (!searchOpen) {
+            return channels.isEmpty() ? null : channels.get(current);
+        }
+        int p = grid.getSelectedItemPosition();
+        if (getCurrentFocus() != grid || p == AdapterView.INVALID_POSITION || p >= adapter.items.size()) {
+            toast("Bajá hasta un canal de la guía y apretá la tecla de nuevo");
+            return null;
+        }
+        return adapter.items.get(p);
+    }
+
+    /** Rearma la guía (por ejemplo después de ocultar o cambiar un favorito) sin perder el lugar en la grilla. */
+    private void reloadGuideKeepingSpot() {
+        int p = grid.getSelectedItemPosition();
+        guideFavs = null; // obliga a rearmarla
+        loadGuide(guideTab);
+        if (p != AdapterView.INVALID_POSITION && adapter.getCount() > 0) {
+            grid.setSelection(Math.min(p, adapter.getCount() - 1));
+        }
+    }
+
+    /** Roja: oculta el canal en todas las pestañas. Otra roja enseguida lo deshace. */
+    private void hideChannel(M3u.Channel c) {
+        long now = SystemClock.uptimeMillis();
+        if (TvKeys.isUndo(lastHiddenKey, lastHiddenAt, now)) {
+            String k = lastHiddenKey;
+            lastHiddenKey = null;
+            showHidden(k);
+            toast("Listo, ese canal vuelve a aparecer");
+            return;
+        }
+        if (c == null) {
+            return;
+        }
+        boolean watching = !channels.isEmpty() && channels.get(current) == c;
+        if (watching && channels.size() > 1) {
+            changeChannel(1); // se pasa al siguiente antes de sacarlo de la lista
+        }
+        String k = Sources.keyOf(c);
+        hidden = TvKeys.hide(hidden, k);
+        writeKeys("hidden", hidden);
+        setAll(fullChannels);
+        if (searchOpen) {
+            reloadGuideKeepingSpot();
+        }
+        lastHiddenKey = k;
+        lastHiddenAt = now;
+        log("Canal oculto: " + c.name);
+        toast("🙈 " + c.name + " oculto. 🔴 otra vez para deshacerlo. Se vuelve a mostrar en Ajustes → Canales ocultos");
+    }
+
+    /** Vuelve a mostrar un canal oculto. */
+    private void showHidden(String key) {
+        hidden = TvKeys.unhide(hidden, key);
+        writeKeys("hidden", hidden);
+        setAll(fullChannels);
+        if (searchOpen) {
+            reloadGuideKeepingSpot();
+        }
+    }
+
+    /** Ajustes → Canales ocultos: la lista, para volver a mostrar uno o todos. */
+    private void openHiddenList() {
+        if (hidden.isEmpty()) {
+            toast(isTv ? "No hay canales ocultos. Con la tecla roja del control se oculta el que estás mirando"
+                    : "No hay canales ocultos");
+            return;
+        }
+        java.util.Map<String, M3u.Channel> byKey = new java.util.HashMap<String, M3u.Channel>();
+        for (int i = 0; i < fullChannels.size(); i++) {
+            byKey.put(Sources.keyOf(fullChannels.get(i)), fullChannels.get(i));
+        }
+        final android.app.Dialog[] d = new android.app.Dialog[1];
+        LinearLayout box = sheetBox();
+        sheetTitle(box, "🙈  Canales ocultos", "No aparecen en la guía ni al cambiar de canal. Elegí uno para que vuelva");
+        View first = row("👁️", "Mostrar todos de nuevo", hidden.size() == 1 ? "1 canal" : hidden.size() + " canales", null,
+                new Runnable() {
+                    @Override
+                    public void run() {
+                        d[0].dismiss();
+                        hidden = new ArrayList<String>();
+                        writeKeys("hidden", hidden);
+                        setAll(fullChannels);
+                        toast("Volvieron a aparecer todos los canales ocultos");
+                    }
+                });
+        addRow(box, first);
+        for (int i = 0; i < hidden.size(); i++) {
+            final String k = hidden.get(i);
+            M3u.Channel c = byKey.get(k);
+            final String name = c != null ? c.name : TvKeys.nameFromKey(k);
+            addRow(box, row("📺", name, c == null ? "Hoy no está en ninguna lista" : "Mostrar de nuevo", null, new Runnable() {
+                @Override
+                public void run() {
+                    d[0].dismiss();
+                    showHidden(k);
+                    toast(name + " vuelve a aparecer");
+                }
+            }));
+        }
+        d[0] = sheet(box, false);
+        if (isTv) {
+            first.requestFocus();
+        }
+    }
+
     /** Ajustes: interruptores. */
     private void openSettings() {
         LinearLayout box = sheetBox();
@@ -4407,10 +4761,20 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
             @Override
             public void run() {
                 prefs.edit().putBoolean("hideDead", hide.isChecked()).apply();
-                setAll(allChannels);
+                setAll(fullChannels);
             }
         });
         addRow(box, first);
+        if (isTv || !hidden.isEmpty()) {
+            addRow(box, row("🙈", "Canales ocultos", hidden.isEmpty() ? "Ninguno. La tecla roja del control oculta el canal"
+                    : (hidden.size() == 1 ? "1 canal" : hidden.size() + " canales") + " · elegí cuál vuelve", null,
+                    new Runnable() {
+                        @Override
+                        public void run() {
+                            openHiddenList(); // reemplaza a la hoja de Ajustes
+                        }
+                    }));
+        }
         addRow(box, row("🔁", "Volver a probar los canales sin señal", null, null, new Runnable() {
             @Override
             public void run() {
@@ -4728,7 +5092,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
             case M_HIDE_DEAD:
                 boolean hide = !hideDead();
                 prefs.edit().putBoolean("hideDead", hide).apply();
-                setAll(allChannels);
+                setAll(fullChannels);
                 toast(hide ? "Los canales sin señal no se muestran" : "Los canales sin señal se muestran (al final de la guía)");
                 break;
             case M_RESUME:
@@ -4760,6 +5124,12 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
                 break;
             case M_REFRESH:
                 refreshPlaylist();
+                break;
+            case M_HIDE_CHANNEL:
+                lastHiddenKey = null; // desde el menú siempre oculta (no deshace)
+                if (!channels.isEmpty()) {
+                    hideChannel(channels.get(current));
+                }
                 break;
             case M_RETRY_DEAD:
                 forgetDeadChannels();
@@ -4829,7 +5199,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
         toast(n == 0 ? "No hay canales marcados sin señal" : "Se van a volver a probar " + n + " canales");
         remoteDead = new java.util.HashSet<String>();
         if (n > 0) {
-            setAll(allChannels); // vuelven a aparecer
+            setAll(fullChannels); // vuelven a aparecer
         }
         if (n > 0) {
             handler.postDelayed(scanTask, 500);

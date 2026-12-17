@@ -254,9 +254,9 @@ public final class Sources {
         if (name == null) {
             return "";
         }
-        String t = QUALITY_PAREN.matcher(name).replaceAll(" ").replaceAll("\\[[^\\]]*\\]", " ");
-        t = java.text.Normalizer.normalize(t, java.text.Normalizer.Form.NFD).replaceAll("\\p{M}+", "");
-        t = t.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9+]+", " ").trim();
+        String t = ChannelOrder.BRACKETS.matcher(QUALITY_PAREN.matcher(name).replaceAll(" ")).replaceAll(" ");
+        t = ChannelOrder.MARKS.matcher(java.text.Normalizer.normalize(t, java.text.Normalizer.Form.NFD)).replaceAll("");
+        t = ChannelOrder.NON_WORD.matcher(t.toLowerCase(Locale.ROOT)).replaceAll(" ").trim();
         StringBuilder b = new StringBuilder(t.length());
         for (String w : t.split(" ")) {
             if (w.length() == 0 || QUALITY_WORDS.contains(w)) {
@@ -272,8 +272,13 @@ public final class Sources {
 
     /** Clave estable del canal (no cambia aunque cambie la dirección): sirve para favoritos y recientes. */
     public static String keyOf(M3u.Channel c) {
-        String k = nameKey(c.name);
-        return (k.length() == 0 ? c.url : k) + "|" + c.country;
+        String key = c.keyCache;
+        if (key == null) { // se pide muchísimo (favoritos, guía de programación, cada casilla de la guía): se calcula una vez
+            String k = nameKey(c.name);
+            key = (k.length() == 0 ? c.url : k) + "|" + c.country;
+            c.keyCache = key;
+        }
+        return key;
     }
 
     /** Máximo de direcciones alternativas que se guardan por canal. */
